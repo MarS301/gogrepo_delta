@@ -29,6 +29,30 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
 
+## 0.5.95 - 29.11.2026 - a file that GOG offers for several languages is found by each of them
+
+For some games GOG lists the same installer (same name, size and md5) under several languages. `deDuplicateList` dropped the repeats at update without looking at the language, so only the language that
+came first found the file: `-lang de` found nothing when English was listed first, and the default `fr` (English as the fallback) found nothing when German was listed first (the fallback entry was the one
+that had been dropped). This showed up more since 0.5.94, because keeping every language sends all of them through this check.
+
+- **Changed: the file is stored once and remembers the other languages.** `merge_language_duplicates` runs before the duplicate check, for the standalone and the Galaxy installers: an entry for the same system
+  with the same name and size and the same md5 (or one md5 unknown, unless the duplicate check is strict) as an earlier one in another language is dropped, and its language goes into the new field
+  `other_langs` of the first entry (in the order GOG listed them; one log line says what was merged). The field exists only when something was merged; older versions of the script ignore it. The same language
+  twice is left to `deDuplicateList` as before; a different content is another file (renamed as before); movies, entries without a name, system or language are left alone.
+- **Changed: every choice by language looks at `lang` and `other_langs`** (`languages_of`): `filter_languages` (used by `download`, `verify`, `backup`, `import`, the update itself and the warning before it; the
+  fallback language works per system as before, and a system that is covered through `other_langs` gets no fallback entries on top), and `list` (the filter, `-skiplang` (a file is hidden only if every language it
+  serves is skipped), and the LANG column, which shows the languages the filter lets through).
+- **Changed: standalone and Galaxy installers are still recognised as one file** (`same_file_entry`, `share_equal_entries`): the comparison ignores `other_langs`, and the shared entry serves the languages of
+  both. Without it, a file offered in different languages as standalone and as Galaxy installer would not have been shared.
+- **README:** a paragraph "One file for several languages".
+- **DIFFERENCE: the manifest can hold `other_langs`; a game stored before 0.5.95 gets it only when it is fetched again** (`update --full` once). `list` shows more languages per file.
+- **Not changed (not seen):** the same file for several operating systems stays stored once as before, and extras (operating system agnostic, not chosen by language at download) are not merged.
+- **Tests:** new `tests/test_other_langs.py` (30 tests: the merge rule by rule, `languages_of`, `filter_languages` for both orders in which GOG can list the languages with and without the English
+  fallback and per system, the shared installers, `list`, and a real `update` with fake GOG data for four games (one file in three languages, different files, the German-first order, a file that is both
+  standalone and Galaxy), also a second `-full` update gives the same manifest) and, in `tests/test_download.py`, 4 more with 4 new rig scenarios (`merged_lang_*`: the download of a merged file for each of
+  its languages, none for another one, the fallback per system). 25 mutations of this change were checked: 20 were caught at once, four were missed first (the covered systems of the fallback, the merge
+  for Galaxy installers, the shared list, and the Galaxy filter, which now has a test) and one is equivalent (the shared entry is the same object as in the downloads list).
+
 ## 0.5.94 - 27.11.2026 - `update` keeps everything GOG offers by default
 
 Until now `update` kept only this computer's operating system and language (with English as the fallback) unless `-os` / `-lang` were given. That made the manifest depend on a choice that belongs to the other
