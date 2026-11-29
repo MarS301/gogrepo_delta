@@ -200,6 +200,34 @@ class CombinedWarningsAreFlushedTests(unittest.TestCase):
         self.assertFlushedDuringTheRun('fresh_download')
 
 
+class MergedLanguageDownloadTests(Checks):
+    """Entry 0.5.95: a file that GOG offers for several languages is stored once (other_langs) and every one of those languages finds it."""
+    def test_a_language_that_the_file_was_merged_into_finds_it(self):
+        r = result('merged_lang_de_strict')
+        self.assertServed(r, 'alpha/setup_alpha.exe')            # stored under English, serves German (and French)
+        self.assertServed(r, 'beta/setup_beta.exe')               # stored under German
+        self.assertAbsent(r, 'beta/setup_beta_linux.sh')          # English only, and -lang de is strict
+        self.assertEqual(len([m for m in messages(r, 'ERROR')]), 0)
+
+    def test_the_third_language_of_the_same_file_too(self):
+        r = result('merged_lang_fr_strict')
+        self.assertServed(r, 'alpha/setup_alpha.exe')
+        self.assertAbsent(r, 'beta/setup_beta.exe')
+        self.assertAbsent(r, 'beta/setup_beta_linux.sh')
+
+    def test_a_language_the_file_does_not_serve_finds_nothing(self):
+        r = result('merged_lang_it_strict')
+        for relpath in ('alpha/setup_alpha.exe', 'beta/setup_beta.exe', 'beta/setup_beta_linux.sh'):
+            self.assertAbsent(r, relpath)
+        self.assertEqual(r['hits'], {})                           # nothing was asked of the server
+
+    def test_the_fallback_works_per_system_with_a_merged_file(self):
+        r = result('merged_lang_fr_fallback')
+        self.assertServed(r, 'alpha/setup_alpha.exe')             # French
+        self.assertServed(r, 'beta/setup_beta.exe')               # no French: English, which the German-stored file serves
+        self.assertServed(r, 'beta/setup_beta_linux.sh')          # no French for Linux: English
+
+
 class FilterTests(Checks):
     def test_os_and_language_filters(self):
         r = result('filter_os_lang')      # linux only, English only

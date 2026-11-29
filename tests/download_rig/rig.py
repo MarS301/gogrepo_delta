@@ -540,6 +540,29 @@ def sc_lang_fallback_download(srv, root):
 def sc_lang_strict_download(srv, root):
     return dict(items=lang_world(srv).items, kwargs=dict(lang_list=['de'], os_list=['windows', 'linux']))
 
+def merged_world(srv):
+    """Entry 0.5.95: one file that GOG offers for several languages is stored once and serves the others (other_langs). alpha: one English file that serves German and French too;
+    beta: a Windows file stored under German that serves English too, and an English-only Linux file."""
+    w = World(srv)
+    a = w.game(1, 'alpha')
+    shared = w.file('alpha', 'setup_alpha.exe', 1, 1500)[0]; shared['other_langs'] = ['Deutsch', 'fran\u00e7ais']
+    a['downloads'] = [shared]
+    b = w.game(2, 'beta')
+    german = w.file('beta', 'setup_beta.exe', 2, 1400, lang='Deutsch')[0]; german['other_langs'] = ['English']
+    b['downloads'] = [german, w.file('beta', 'setup_beta_linux.sh', 3, 1100, os_type='linux')[0]]
+    return w
+@scenario
+def sc_merged_lang_de_strict(srv, root):
+    return dict(items=merged_world(srv).items, kwargs=dict(lang_list=['de'], os_list=['windows', 'linux']))
+@scenario
+def sc_merged_lang_fr_strict(srv, root):
+    return dict(items=merged_world(srv).items, kwargs=dict(lang_list=['fr'], os_list=['windows', 'linux']))
+@scenario
+def sc_merged_lang_it_strict(srv, root):
+    return dict(items=merged_world(srv).items, kwargs=dict(lang_list=['it'], os_list=['windows', 'linux']))
+@scenario
+def sc_merged_lang_fr_fallback(srv, root):
+    return dict(items=merged_world(srv).items, kwargs=dict(lang_list=['fr'], os_list=['windows', 'linux'], lang_fallback='en'))
 @scenario
 def sc_unicode_names(srv, root):
     """Titles, folder names and file names in Chinese, Japanese, Russian and with accents."""

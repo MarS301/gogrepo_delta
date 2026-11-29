@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.94'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.95'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -765,18 +765,24 @@ def prepare_movie_downloads(raw_downloads, lang_list, quality_tokens, title=''):
     return result, chosen_codes
 
 
+def languages_of(entry):
+    """The languages an installer entry serves: its own and the ones in other_langs. GOG offers some installers for several languages although the file is the same; update stores
+    such a file once, under the first language, and remembers the others in other_langs (0.5.95), so that every one of those languages finds it."""
+    return (entry.lang,) + tuple(getattr(entry, 'other_langs', None) or ())
+
+
 def filter_languages(entries, valid_langs, fallback_lang=None):
-    """Entries (objects with .lang and .os_type) that are in one of valid_langs.
+    """Entries (objects with .lang and .os_type) that are in one of valid_langs (their own language or one of their other_langs, see languages_of).
 
     With fallback_lang (a GOG language name such as 'English'), every operating system for which `entries` has
     none of the wanted languages gets its fallback_lang entries instead. So a game that only has an English
     Linux installer still gives you that installer when you asked for German, while a game that has a German
     installer gives you only the German one. Used for the default language; an explicit -lang stays strict."""
     if not fallback_lang:
-        return [entry for entry in entries if entry.lang in valid_langs or entry.os_type == MOVIE_OS_TYPE]     # a movie's language was chosen when the manifest was made
-    covered = set(entry.os_type for entry in entries if entry.lang in valid_langs)
+        return [entry for entry in entries if entry.os_type == MOVIE_OS_TYPE or any(lang in valid_langs for lang in languages_of(entry))]     # a movie's language was chosen when the manifest was made
+    covered = set(entry.os_type for entry in entries if any(lang in valid_langs for lang in languages_of(entry)))
     return [entry for entry in entries
-            if entry.os_type == MOVIE_OS_TYPE or entry.lang in valid_langs or (entry.lang == fallback_lang and entry.os_type not in covered)]
+            if entry.os_type == MOVIE_OS_TYPE or any(lang in valid_langs for lang in languages_of(entry)) or (fallback_lang in languages_of(entry) and entry.os_type not in covered)]
 
 def apply_os_lang_defaults(args, keep_everything=False):
     """Fill in args.os and args.lang for the commands that filter by operating system and language.
@@ -3039,6 +3045,51 @@ def filter_dlcs(item, dlc_list, lang_list, os_list,save_md5_xml,updateSession,pr
         filter_extras(item.extras, dlc_dict['extras'],save_md5_xml,updateSession,product_api_context,diagnostic)
         filter_dlcs(item, dlc_dict['dlcs'], lang_list, os_list,save_md5_xml,updateSession,product_api_context,diagnostic,lang_fallback)  # recursive
 
+def merge_language_duplicates(entries, strictDupe):
+    """The same installer file offered for several languages (same system, name and size, same md5 or one md5 unknown unless strictDupe) is stored once: the first entry stays and gets the
+    other languages in other_langs (languages_of), the repeats are dropped. Before 0.5.95 the repeats were dropped by deDuplicateList without a trace, so the other languages found nothing.
+    A repeat in the same language, an entry without a name, system or language, and a movie are left to deDuplicateList / as they are."""
+    kept, result = {}, []
+    for entry in entries:
+        name, os_type, lang = entry.get('name'), entry.get('os_type'), entry.get('lang')
+        if name is None or not os_type or not lang or os_type == MOVIE_OS_TYPE:
+            result.append(entry)
+            continue
+        twin = None
+        for other in kept.get((os_type, name, entry.get('size')), []):
+            if other.get('md5') == entry.get('md5') or (not strictDupe and (other.get('md5') is None or entry.get('md5') is None)):
+                twin = other
+                break
+        if twin is None:
+            kept.setdefault((os_type, name, entry.get('size')), []).append(entry)
+            result.append(entry)
+        elif twin.lang == lang:
+            result.append(entry)                       # the same language twice: deDuplicateList skips it as before
+        else:
+            if lang not in languages_of(twin):
+                twin.other_langs = list(twin.get('other_langs') or []) + [lang]
+            info('  -> %s is the same file (size/md5) for %s and %s: stored once, the entry for %s now serves %s as well' % (name, twin.lang, lang, twin.lang, lang))
+    return result
+
+
+def same_file_entry(a, b):
+    """True if both entries are equal apart from the languages they serve (other_langs): that is how a file that is both a standalone and a Galaxy installer is recognised."""
+    return dict((k, v) for k, v in a.items() if k != 'other_langs') == dict((k, v) for k, v in b.items() if k != 'other_langs')
+
+
+def share_equal_entries(downloads, galaxyDownloads):
+    """The entries of downloads that galaxyDownloads has too (same_file_entry); each serves the languages of both."""
+    shared = []
+    for entry in downloads:
+        twins = [other for other in galaxyDownloads if same_file_entry(entry, other)]
+        if twins:
+            more = [lang for twin in twins for lang in (twin.get('other_langs') or []) if lang not in languages_of(entry)]
+            if more:
+                entry.other_langs = list(entry.get('other_langs') or []) + [lang for i, lang in enumerate(more) if lang not in more[:i]]
+            shared.append(entry)
+    return shared
+
+
 def deDuplicateList(duplicatedList,existingItems,strictDupe):
     deDuplicatedList = []
     for update_item in duplicatedList:
@@ -3600,9 +3651,13 @@ def cmd_list(words, os_list, skipos_list, lang_list, skiplang_list, output_forma
     code_of = dict((name, code) for code, name in LANG_TABLE.items())
     filtered = bool(os_list or skipos_list or lang_list or skiplang_list)
 
+    def shown_langs(entry):
+        """The languages of the entry that the filter lets through (an entry can serve several, see languages_of)."""
+        return [lang for lang in languages_of(entry) if (not lang_list or lang in wanted_langs) and lang not in skipped_langs]
+
     def passes(entry):
         return ((not os_list or os_selected(entry, os_list)) and entry.os_type not in skipos_list       # a movie's files belong to every OS
-                and (not lang_list or entry.lang in wanted_langs) and entry.lang not in skipped_langs)
+                and bool(shown_langs(entry)))
 
     files_of, candidates = {}, []
     for game in items:
@@ -3649,7 +3704,7 @@ def cmd_list(words, os_list, skipos_list, lang_list, skiplang_list, output_forma
             rows.append((str(game.id), game.title, getattr(game, 'long_title', game.title),
                          'movie' if media_of(game) == GOG_MEDIA_TYPE_MOVIE else 'game',
                          ','.join(LIST_OS_NAMES.get(o, o) for o in sorted(set(e.os_type for e in installers))) or '-',
-                         ','.join(sorted(code_of.get(l, l) for l in set(e.lang for e in installers))) or '-',
+                         ','.join(sorted(code_of.get(l, l) for l in set(l for e in installers for l in shown_langs(e)))) or '-',
                          str(len(everything)), pretty_size(sum(getattr(e, 'size', 0) or 0 for e in everything))))
         header = ('ID', 'TITLE', 'NAME', 'MEDIA', 'OS', 'LANG', 'FILES', 'SIZE')
         widths = [max(_display_width(r[i]) for r in rows + [header]) for i in range(8)]
@@ -5391,18 +5446,18 @@ def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,
 
 
                 #Indepent Deduplication to make sure there are no doubles within galaxyDownloads or downloads to avoid weird stuff with the comprehention.
-                item.downloads = deDuplicateList(item.downloads,{},strictDupe)
-                item.galaxyDownloads = deDuplicateList(item.galaxyDownloads,{},strictDupe)
+                item.downloads = deDuplicateList(merge_language_duplicates(item.downloads,strictDupe),{},strictDupe)
+                item.galaxyDownloads = deDuplicateList(merge_language_duplicates(item.galaxyDownloads,strictDupe),{},strictDupe)
 
-                item.sharedDownloads = [x for x in item.downloads if x in item.galaxyDownloads]
+                item.sharedDownloads = share_equal_entries(item.downloads, item.galaxyDownloads)
                 if (installers=='galaxy' and not is_movie):
                     item.downloads = []
                 else:
-                    item.downloads = [x for x in item.downloads if x not in item.sharedDownloads]
+                    item.downloads = [x for x in item.downloads if not any(same_file_entry(x, shared) for shared in item.sharedDownloads)]
                 if (installers=='standalone'):
                     item.galaxyDownloads = []
                 else:
-                    item.galaxyDownloads = [x for x in item.galaxyDownloads if x not in item.sharedDownloads]
+                    item.galaxyDownloads = [x for x in item.galaxyDownloads if not any(same_file_entry(x, shared) for shared in item.sharedDownloads)]
 
                 existingItems = {}
                 item.downloads = deDuplicateList(item.downloads,existingItems,strictDupe)

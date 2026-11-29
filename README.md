@@ -7,7 +7,7 @@
 A community-maintained Python tool for cataloguing, downloading, verifying, importing,
 backing up, and organizing GOG installers and bonus content.
 
-[![Version](https://img.shields.io/badge/version-0.5.94-blue)](https://github.com/MarS301/gogrepo_delta)
+[![Version](https://img.shields.io/badge/version-0.5.95-blue)](https://github.com/MarS301/gogrepo_delta)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-green)](LICENSE.md)
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)](#requirements-and-installation)
@@ -48,7 +48,7 @@ library and helps you maintain a dependable, verifiable local collection.
 
 | | |
 | --- | --- |
-| **Current version** | `v0.5.94` |
+| **Current version** | `v0.5.95` |
 | **Python requirement** | Python 3.10 or newer (3.8 and 3.9 start with a warning; best effort: a CI job tries both and is allowed to fail) |
 | **License** | GPL-3.0-or-later |
 | **Main script** | `gogrepo_delta.py` |
@@ -581,6 +581,8 @@ For `download`, `verify`, `import`, and `backup`, the default selection is the c
 - The include and exclude forms for the same dimension are mutually exclusive, and `all` cannot be combined with other values.
 
 When the language of `download`, `verify`, `import` or `backup` is selected automatically and is not English, English is used as a fallback **per game, file group, and operating system** if the preferred language is unavailable. An explicit `--lang` or `--skiplang` selection disables this automatic fallback. For example, a German default can select German Windows installers and English Linux installers when no German Linux installer exists.
+
+**One file for several languages.** GOG sometimes offers the same installer file (same name, size and MD5) for several languages. `update` stores it once and remembers the other languages in the manifest (`other_langs`), so `--lang` finds it for each of them in `download`, `verify`, `backup`, `import` and `list` (where the LANG column shows all of them). Before 0.5.95 the repeats were dropped without a trace and only the first language found the file. Games stored earlier get the field when they are fetched again; run `update --full` once to apply it to every game.
 
 **Manifest note:** an update replaces the stored file information for each game it fetches. By default it stores every operating system and language, which takes longer and makes the manifest bigger (one large library: about 80 minutes instead of 50 for a full update, and a manifest of about 38 MB instead of 32 MB); `--os` / `--lang` (or the config file) keep fewer. A manifest made before 0.5.94 holds only what its updates were told to keep, and stays that way for the games that are not fetched again: run `update --full` once to complete it. A narrower update can replace other variants previously stored for an updated game; files already on disk are not automatically deleted. When no language is narrowed, a language that GOG offers and that has no code yet is stored too, under the name GOG sends.
 
