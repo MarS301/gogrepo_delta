@@ -1,6 +1,7 @@
 """Manifest file formats (readable, fast JSON and the original text format), migration, and the export command."""
 import contextlib
 import csv
+import glob
 import io
 import json
 import os
@@ -130,6 +131,28 @@ class MigrationTests(TempDirTests):
         self.save_as('json', sample_items(4))
         self.assertEqual(self.text(g.MANIFEST_FILENAME + '.legacy'), original)
 
+    def test_a_copy_that_fails_halfway_leaves_no_cut_off_legacy_file_and_a_retry_works(self):
+        self.save_as('legacy', sample_items())
+        original = self.text()
+        with _bootstrap.copy_that_dies_halfway(OSError('disk full')), self.assertLogs('gogrepoc', level='WARNING') as logs:
+            self.assertFalse(g.keep_legacy_copy(g.MANIFEST_FILENAME))              # the caller must not switch the format
+        self.assertTrue(any('could not keep a copy of the old-format manifest' in m for m in logs.output))
+        self.assertFalse(os.path.exists(g.MANIFEST_FILENAME + '.legacy'))         # a cut-off file would count as "kept once" from now on
+        self.assertEqual(glob.glob('*.tmp'), [])
+        self.assertEqual(self.text(), original)
+        self.assertTrue(g.keep_legacy_copy(g.MANIFEST_FILENAME))                  # the next save tries again and makes a complete copy
+        self.assertEqual(self.text(g.MANIFEST_FILENAME + '.legacy'), original)
+
+    def test_ctrl_c_during_the_legacy_copy_leaves_nothing_behind(self):
+        self.save_as('legacy', sample_items())
+        original = self.text()
+        with _bootstrap.copy_that_dies_halfway(KeyboardInterrupt()):
+            with self.assertRaises(KeyboardInterrupt):
+                g.keep_legacy_copy(g.MANIFEST_FILENAME)
+        self.assertFalse(os.path.exists(g.MANIFEST_FILENAME + '.legacy'))
+        self.assertEqual(glob.glob('*.tmp'), [])
+        self.assertEqual(self.text(), original)
+
     def test_no_copy_when_the_file_is_already_json(self):
         self.save_as('json', sample_items())
         self.save_as('json', sample_items())
@@ -144,16 +167,18 @@ class MigrationTests(TempDirTests):
     def test_a_failed_backup_means_no_switch(self):
         items = sample_items()
         self.save_as('legacy', items)
-        real_copyfile = shutil.copyfile
+        real_replace_file = g._replace_file
 
-        def copyfile_failing_for_the_legacy_copy(src, dst, *a, **k):
+        def replace_failing_for_the_legacy_copy(src, dst, *a, **k):           # the copy is put in place with _replace_file since 0.5.97
             if dst.endswith(g.LEGACY_BACKUP_EXT):
                 raise OSError('disk full')
-            return real_copyfile(src, dst, *a, **k)
-        with mock.patch.object(g.shutil, 'copyfile', copyfile_failing_for_the_legacy_copy), self.assertLogs('gogrepoc', level='WARNING') as logs:
+            return real_replace_file(src, dst, *a, **k)
+        with mock.patch.object(g, '_replace_file', replace_failing_for_the_legacy_copy), self.assertLogs('gogrepoc', level='WARNING') as logs:
             self.save_as('json', items)
         self.assertTrue(self.text().startswith('# 3 games'))
         self.assertTrue(any('not switching to the JSON format' in m for m in logs.output))
+        self.assertFalse(os.path.exists(g.MANIFEST_FILENAME + '.legacy'))
+        self.assertEqual(glob.glob('*.tmp'), [])
         self.assertEqual(g.load_manifest(), items)
 
     def test_switching_back_to_the_old_format(self):

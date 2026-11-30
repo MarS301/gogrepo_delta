@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.95'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.97'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -1338,10 +1338,11 @@ def ask_yes_no(question):
 
 
 def _keep_copy(source, kept):
-    """Copy `source` to the file name `kept` (with a time stamp added if that name is taken). Returns the name of the copy."""
+    """Copy `source` to the file name `kept` (with a time stamp added if that name is taken). Returns the name of the copy.
+    The copy is made with _copy_file_atomically (0.5.97): `kept` is either missing or complete, never cut off."""
     if os.path.exists(kept):
         kept += datetime.datetime.now().strftime('.%Y%m%d-%H%M%S')
-    shutil.copyfile(source, kept)
+    _copy_file_atomically(source, kept)
     return kept
 
 
@@ -1364,9 +1365,7 @@ def _restore_manifest_from_backup(filepath, backup):
         raise SystemExit(1)
     if os.path.exists(filepath):                            # never throw the damaged file away
         info("the damaged file was kept as '%s'" % _keep_copy(filepath, filepath + '.damaged'))
-    tmp_path = filepath + TEMP_EXT
-    shutil.copyfile(backup, tmp_path)
-    _replace_file(tmp_path, filepath)
+    _copy_file_atomically(backup, filepath)                 # not onto the fixed name <file>.tmp, and never a half copy
     info("restored '%s' from '%s'" % (filepath, backup))
     return items
 
@@ -1673,6 +1672,35 @@ def _fsync_directory(path):
     finally:
         os.close(fd)
 
+def _copy_file_atomically(source, destination):
+    """Copy `source` to `destination` so that `destination` is always either what it was or the complete copy (Refactoring, 0.5.96).
+
+    The copy is written to a unique temporary file in the folder of `destination` (a fixed name could be a leftover or a link that someone
+    placed there), forced to disk, given the permissions of `source`, and then put in place with _replace_file. If anything fails, even
+    Ctrl-C, the temporary file is removed and `destination` is untouched: a plain copy onto the file itself would leave it cut off, and the
+    backup of the manifest is the file that is needed when the manifest is damaged."""
+    directory = os.path.dirname(os.path.abspath(destination))
+    with open(source, 'rb') as r:
+        fd, tmp_path = tempfile.mkstemp(prefix=os.path.basename(destination) + '.', suffix=TEMP_EXT, dir=directory)
+        try:
+            os.close(fd)
+            with open(tmp_path, 'wb') as w:
+                shutil.copyfileobj(r, w)
+                w.flush()
+                os.fsync(w.fileno())
+            try:
+                shutil.copymode(source, tmp_path)
+            except OSError:
+                pass
+            _replace_file(tmp_path, destination)
+        except BaseException:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
+    _fsync_directory(destination)
+
 def atomic_write_text(path, write_fn, backup_path=None, mode=None):
     """Atomically write UTF-8 text using a unique temporary file in the destination directory.
 
@@ -1703,7 +1731,7 @@ def atomic_write_text(path, write_fn, backup_path=None, mode=None):
                 except OSError:
                     pass
             if backup_path is not None:
-                shutil.copyfile(path, backup_path)
+                _copy_file_atomically(path, backup_path)
         _replace_file(tmp_path, path)
     except BaseException:
         if fd is not None:              # only when no file object took the descriptor over (closing it again would close a
@@ -1779,7 +1807,7 @@ def keep_legacy_copy(filepath):
         with open(filepath, encoding='utf-8') as f:
             first = f.read(64).lstrip()[:1]
         if first in ('#', '['):
-            shutil.copyfile(filepath, legacy_copy)
+            _copy_file_atomically(filepath, legacy_copy)      # complete or missing: a cut-off .legacy would count as "kept once" at the next save
             info("the manifest is now saved in the faster JSON format; the old-format file was kept as %s" % legacy_copy)
     except (OSError, UnicodeDecodeError) as e:
         warn("could not keep a copy of the old-format manifest (%s), not switching to the JSON format" % e)

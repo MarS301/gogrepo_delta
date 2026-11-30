@@ -118,6 +118,110 @@ class DescriptorOwnership(Base):
         self.assertEqual(self.leftovers(), [])
 
 
+class BackupCopy(Base):
+    """Entry 0.5.96: the .bak copy of the manifest is made like the manifest itself: a unique temporary file, then replaced. A copy that is
+    cut off (power loss, Ctrl-C, a full disk) must never be the file that is needed when the manifest is damaged."""
+
+    def save_twice(self):
+        NEW.save_manifest_core_worker(items(NEW, tag='a'), self.path); first = self.read(self.path)
+        NEW.save_manifest_core_worker(items(NEW, tag='b'), self.path); second = self.read(self.path)
+        return first, second
+
+    def copy_that_dies_halfway(self, exc):
+        return _bootstrap.copy_that_dies_halfway(exc)
+
+    def test_a_copy_that_dies_halfway_leaves_the_old_backup_and_the_old_manifest(self):
+        for exc in (KeyboardInterrupt(), OSError('disk full')):
+            with self.subTest(exc=type(exc).__name__):
+                first, second = self.save_twice()
+                with self.copy_that_dies_halfway(exc):
+                    with self.assertRaises(type(exc)):
+                        NEW.save_manifest_core_worker(items(NEW, tag='c'), self.path)
+                self.assertEqual(self.read(self.path + '.bak'), first)       # complete, not cut off
+                self.assertEqual(self.read(self.path), second)               # the new manifest was not put in place
+                self.assertEqual(self.leftovers(), [])
+
+    def test_a_failed_swap_of_the_backup_removes_the_temporary_copy(self):
+        first, second = self.save_twice()
+        with mock.patch.object(NEW, '_replace_file', side_effect=PermissionError('locked by the virus scanner')):
+            with self.assertRaises(PermissionError):
+                NEW.save_manifest_core_worker(items(NEW, tag='c'), self.path)
+        self.assertEqual(self.read(self.path + '.bak'), first)
+        self.assertEqual(self.read(self.path), second)
+        self.assertEqual(self.leftovers(), [])
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX permissions')
+    def test_the_backup_has_the_permissions_of_the_manifest(self):
+        NEW.save_manifest_core_worker(items(NEW, tag='a'), self.path)
+        os.chmod(self.path, 0o640)
+        previous = self.read(self.path)
+        NEW.save_manifest_core_worker(items(NEW, tag='b'), self.path)
+        self.assertEqual(self.read(self.path + '.bak'), previous)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path + '.bak').st_mode), 0o640)
+
+    def test_the_copy_is_forced_to_disk_before_it_is_put_in_place(self):
+        with open(self.path, 'w', encoding='utf-8') as f: f.write('manifest')
+        synced_files = []
+        real_fsync = os.fsync
+        def watching_fsync(fd):
+            synced_files.append(stat.S_ISREG(os.fstat(fd).st_mode))      # the folder is synced too: only a file counts here
+            return real_fsync(fd)
+        with mock.patch.object(NEW.os, 'fsync', watching_fsync):
+            NEW._copy_file_atomically(self.path, self.path + '.bak')
+        self.assertIn(True, synced_files)
+        self.assertEqual(self.read(self.path + '.bak'), 'manifest')
+
+    def test_the_temporary_copy_is_made_in_the_folder_of_the_target_not_in_the_working_folder(self):
+        with open(self.path, 'w', encoding='utf-8') as f: f.write('manifest')
+        elsewhere = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)      # registered before the change of folder; tearDown changes back first
+        os.chdir(elsewhere)
+        folders = []
+        real_mkstemp = tempfile.mkstemp
+        def watching_mkstemp(*args, **kwargs):
+            folders.append(kwargs.get('dir'))
+            return real_mkstemp(*args, **kwargs)
+        with mock.patch.object(NEW.tempfile, 'mkstemp', watching_mkstemp):
+            NEW._copy_file_atomically(self.path, self.path + '.bak')       # absolute names; the target may be on another drive than the working folder
+        self.assertEqual(folders, [os.path.dirname(os.path.abspath(self.path))])
+        self.assertEqual(self.read(self.path + '.bak'), 'manifest')
+
+    def test_the_folder_is_synced_after_the_swap(self):
+        with open(self.path, 'w', encoding='utf-8') as f: f.write('manifest')
+        with mock.patch.object(NEW, '_fsync_directory') as synced:
+            NEW._copy_file_atomically(self.path, self.path + '.bak')
+        synced.assert_called_once_with(self.path + '.bak')
+
+    def test_the_descriptor_of_the_temporary_file_is_closed_exactly_once(self):
+        with open(self.path, 'w', encoding='utf-8') as f: f.write('manifest')
+        made, closed = [], []
+        real_mkstemp, real_close = tempfile.mkstemp, os.close
+        def watching_mkstemp(*args, **kwargs):
+            fd, name = real_mkstemp(*args, **kwargs)
+            made.append(fd)
+            return fd, name
+        with mock.patch.object(NEW.tempfile, 'mkstemp', watching_mkstemp), \
+                mock.patch.object(NEW.os, 'close', lambda fd: (closed.append(fd), real_close(fd))[1]):
+            NEW._copy_file_atomically(self.path, self.path + '.bak')
+        self.assertEqual(len(made), 1)
+        self.assertEqual(closed.count(made[0]), 1)        # a leaked descriptor keeps the file open (and blocks the swap on Windows)
+
+    def test_the_helper_replaces_an_existing_file_and_leaves_the_source_alone(self):
+        with open(self.path, 'w', encoding='utf-8') as f: f.write('new')
+        with open(self.path + '.bak', 'w', encoding='utf-8') as f: f.write('old')
+        NEW._copy_file_atomically(self.path, self.path + '.bak')
+        self.assertEqual(self.read(self.path + '.bak'), 'new')
+        self.assertEqual(self.read(self.path), 'new')
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_missing_source_changes_nothing(self):
+        with open(self.path + '.bak', 'w', encoding='utf-8') as f: f.write('old')
+        with self.assertRaises(FileNotFoundError):
+            NEW._copy_file_atomically(self.path, self.path + '.bak')
+        self.assertEqual(self.read(self.path + '.bak'), 'old')
+        self.assertEqual(self.leftovers(), [])
+
+
 class TokenAndConfig(Base):
     def test_token_roundtrip_and_crash_safety(self):
         tok = {'user': 'u', 'access_token': 'abc', 'refresh_token': 'def'}

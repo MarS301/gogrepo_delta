@@ -29,6 +29,49 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
 
+## 0.5.97 - 30.11.2026 - the other copies kept before a manifest is replaced are atomic too
+
+The follow-up to 0.5.96 (the known issue it recorded). Three more copies were still made by a plain `shutil.copyfile` onto the final name, so a kill, Ctrl-C or full disk in the middle left a cut-off file.
+Nothing was seen in a real run, and none of them touches the manifest or its `.bak`.
+
+- **Fixed: `<file>.damaged` and `<file>.oldbackup`** (`_keep_copy`, made by `recover_manifest` before a damaged manifest is replaced by the backup or a new manifest is started) are made with
+  `_copy_file_atomically`: the name exists only when the copy is complete, and a failure leaves no temporary file. The rules are unchanged (a time stamp is added if the name is taken; a failed copy stops
+  the recovery before anything is replaced, as before).
+- **Fixed: `<file>.legacy`** (`keep_legacy_copy`, the old-format manifest kept once before the first JSON save over it) is made the same way. This one matters a little more than the others: the copy is made
+  "once", so a cut-off `.legacy` was taken for the finished copy at every later save and the old-format original was lost for good. Now a failed copy leaves no `.legacy`, the warning
+  "could not keep a copy of the old-format manifest ... not switching to the JSON format" appears as before (the file stays in the old format), and the next save tries again.
+- **DIFFERENCE: the three kept copies get the permissions of the file they copy** (on Windows only the read-only flag), as the backup copy does since 0.5.96. Before, a new one got the default of the user's mask.
+- **Known issues:** the item "Three plain copies are not atomic yet" is removed. The copies that `backup` and `import` make of game files (`shutil.copy`) are a different thing and not changed.
+- **Tests:** 6 new: in `tests/test_manifest_recovery.py` (class `KeptCopyTests`: a copy that dies halfway with Ctrl-C and with an error leaves no cut-off `.damaged` and no cut-off `.oldbackup`, the manifest and the `.bak` untouched,
+  no temporary file; the messages name the copies; the returned name when a time stamp is added) and `tests/test_manifest_format.py` (`MigrationTests`: a copy that fails halfway leaves no `.legacy`, the format is not
+  switched and a retry makes a complete copy; Ctrl-C leaves nothing). The shared helper `copy_that_dies_halfway` is now in `tests/_bootstrap.py` (`tests/test_atomic_save.py` uses it). Two tests that simulated
+  a failed copy through the old plain copy were rewritten to the new contract: `test_a_failed_backup_means_no_switch` (mocked `shutil.copyfile`, now the swap `_replace_file` of the `.legacy` copy) and, of
+  0.5.96, `test_a_failed_copy_leaves_the_damaged_manifest_and_no_temporary_file` (the swap now fails only for the manifest itself, because the `.damaged` copy uses the same swap). Five of the new and rewritten
+  tests fail on 0.5.96. 8 mutations were checked: 7 were caught at once, one was missed first (`_keep_copy` returning the name of the source instead of the copy, so a message named the wrong file; now tested); none is
+  equivalent.
+
+## 0.5.96 - 30.11.2026 - the backup copy of the manifest is made atomically
+
+Finding D of the static review of 0.5.76. The manifest itself has been written atomically for a long time (a unique temporary file, then a replace), but its backup copy `<file>.bak`, the file that is
+needed when the manifest is damaged, was made by a plain copy onto the file itself, and the restore from the backup went through the fixed name `<file>.tmp`. Nothing was seen in a real run.
+
+- **Fixed: a save that is killed while the backup is copied no longer leaves a cut-off `.bak`.** `atomic_write_text` copied the manifest over `<file>.bak` in place (`shutil.copyfile`), so a power loss, a kill, Ctrl-C or
+  a full disk in that moment left the backup incomplete, and with the next real damage there was nothing to fall back on. The new `_copy_file_atomically(source, destination)` writes the copy to a unique temporary
+  file in the folder of the destination, forces it to disk, gives it the permissions of the source and puts it in place with `_replace_file` (the Windows retry), then syncs the folder. If anything fails, even
+  Ctrl-C, the temporary file is removed and the old backup is as it was. The order of a save is unchanged: backup first, then the manifest; a backup that cannot be made still stops the save before the manifest
+  is replaced.
+- **Fixed: restoring from the backup (`recover_manifest`, `-usebackup`) no longer uses the fixed name `<file>.tmp`.** `_restore_manifest_from_backup` copied the backup to `<file>.tmp` and replaced the manifest
+  with it. A leftover or a link at that name was followed or overwritten, and a failure between the two steps left the file behind (there was no `finally`). It now uses the same helper: a unique name, removed on
+  every failure, the damaged manifest untouched until the complete copy is in place. The damaged file is still kept as `<file>.damaged` first.
+- **DIFFERENCE: the backup gets the permissions of the manifest.** Before, an existing `.bak` kept its own, and a new one got the default of the user's mask (usually readable by others); now the copy has the permissions
+  of the file it copies (on Windows only the read-only flag). A restored manifest likewise has the permissions of the backup it came from.
+- **Not changed:** the other plain copies (`<file>.damaged` and `<file>.oldbackup` in `recover_manifest`, `<file>.legacy` in `keep_legacy_copy`) are still made by `shutil.copyfile`; see the known issues.
+- **Tests:** 12 new, in `tests/test_atomic_save.py` (class `BackupCopy`: a copy that dies halfway with Ctrl-C and with an error keeps the complete old backup and the old manifest; a failed swap removes the temporary
+  file; permissions; the copy is forced to disk; the folder is synced; the descriptor is closed once; the temporary file is made in the folder of the target, not the working folder; replacing an existing file;
+  a missing source) and `tests/test_manifest_recovery.py` (class `RestoreCopyTests`: complete copy and the backup stays; a failed copy leaves the damaged manifest, `.damaged` and no temporary file; a link at
+  `<file>.tmp` is not followed). Five of them show the old behaviour (they fail on 0.5.95), six test the new helper directly (they cannot run on 0.5.95), one passes on both. 13 mutations of the new code were checked: 12 were caught at once, one was missed first (the temporary file in the working folder instead of the folder of
+  the target, now tested); none is equivalent.
+
 ## 0.5.95 - 29.11.2026 - a file that GOG offers for several languages is found by each of them
 
 For some games GOG lists the same installer (same name, size and md5) under several languages. `deDuplicateList` dropped the repeats at update without looking at the language, so only the language that
