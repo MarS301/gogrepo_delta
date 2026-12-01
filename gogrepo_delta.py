@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.98'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.99'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -6389,12 +6389,34 @@ def _image_relative_path(image_path):
     return os.path.join(*parts) + '.jpg'
 
 
+def _create_image_temp_file(directory):
+    """Create a new, empty, uniquely named temporary file in `directory`; returns (file descriptor, path).
+    Unlike tempfile.mkstemp (which makes the file private, mode 0600) it is created with the default permissions of a new file, 0666 minus the
+    umask of the user, like every other file this program downloads (0.5.99). O_EXCL: an existing file or link of that name is never reused."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0)
+    for _ in range(100):
+        path = os.path.join(directory, '.gogrepo-image-%s.tmp' % os.urandom(8).hex())
+        try:
+            return os.open(path, flags, 0o666), path
+        except FileExistsError:
+            continue
+    raise IOError('could not create a temporary image file in %s' % directory)
+
+
+def _error_text(error):
+    """'ValueError: the message', or only the name of the error when it has no message."""
+    return '%s: %s' % (type(error).__name__, error) if str(error) else type(error).__name__
+
+
 def _download_image_atomically(session, image_url, destination):
     """Download one image to a sibling temporary file and atomically install it.
 
     The previous destination is never removed before a complete, non-empty
     response has been written. A failed request or write therefore leaves the
     old image intact.
+
+    The image is installed with _replace_file (0.5.99), so a cover that a viewer, an indexer or a virus scanner holds open for a moment is
+    retried like every other replaced file. It gets the permissions of the image it replaces, or the default of a new file.
     """
     destination_dir = os.path.dirname(destination)
     if not os.path.isdir(destination_dir):
@@ -6406,12 +6428,16 @@ def _download_image_atomically(session, image_url, destination):
         content = response.content
         if not content:
             raise IOError('image response was empty')
-        fd, temporary_path = tempfile.mkstemp(prefix='.gogrepo-image-', suffix='.tmp', dir=destination_dir)
+        fd, temporary_path = _create_image_temp_file(destination_dir)
         with os.fdopen(fd, 'wb') as output:
             output.write(content)
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temporary_path, destination)
+        try:
+            shutil.copymode(destination, temporary_path)        # keep the permissions of the image that is replaced (nothing to copy for a new one)
+        except OSError:
+            pass
+        _replace_file(temporary_path, destination)
         temporary_path = None
         return True
     finally:
@@ -6573,8 +6599,8 @@ def _download_item_images(session, item, item_homedir, item_orphandir, backgroun
         except KeyboardInterrupt:
             warn('Interrupted during download of background image(s)')
             raise
-        except Exception:
-            warn('Could not download background image')
+        except Exception as e:
+            warn('Could not download background image (%s)', _error_text(e))
 
     if covers:
         try:
@@ -6585,8 +6611,8 @@ def _download_item_images(session, item, item_homedir, item_orphandir, backgroun
         except KeyboardInterrupt:
             warn('Interrupted during download of cover image')
             raise
-        except Exception:
-            warn('Could not download cover image')
+        except Exception as e:
+            warn('Could not download cover image (%s)', _error_text(e))
 
 
 def _queue_item_downloads(job, item, game_items, item_homedir, item_downloaddir, item_provisionaldir, skipfiles, all_items):

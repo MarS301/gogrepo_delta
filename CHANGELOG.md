@@ -22,12 +22,38 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
   (`LongPathsEnabled`) or a shorter library path. (2) Names that differ only in Unicode form are not normalized (macOS stores one form, so two such names would be one file there), and the duplicate rules at
   update compare names exactly, so two files whose names differ only in case are two manifest entries, and one file on Windows and macOS. Neither was seen in a real manifest; the migration of old names does
   ignore case.
+- **`shutil.move` has no retry for a locked file on Windows** (found while fixing the image install in 0.5.99; deliberately not changed yet). Every `os.replace` goes through `_replace_file`, which retries when a
+  virus scanner or indexer holds the destination for a moment; the `shutil.move` calls do not, so such a moment fails the move: the staged and orphan moves of renamed or cleaned game folders
+  (`_rename_game_directories`, `handle_game_renames`), the orphaned files and folders (`move_with_increment_on_clash`), the move of a download from its provisional name to its final one
+  (`_prepare_download_file`, `_download_worker`, `_finish_provisional_downloads`) and `cmd_import`. It is not a drop-in change: a move across drives is a copy and a delete (`os.replace` cannot do it), folders are
+  moved as well as files, and a half-finished move is not atomic, so it needs a decision of its own. Nothing was seen in a real run.
 - A language group that contains only a patch counts as "has your language" for that system (edge case, not handled).
 - Reading the legacy manifest format is 3-4 times slower than it was with `eval` (0.7 s for a 1.2 MB file, 12 s for 23 MB); the JSON format, which is
   the default, is not affected.
 - Saving the legacy manifest format still re-formats the whole manifest on every save (the cost grows with the library); it is not the default.
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
+
+## 0.5.99 - 01.12.2026 - images are installed with the retry for a locked file, get normal permissions, and say why they failed
+
+Finding H of the static review of 0.5.76, with two details found while looking at it.
+
+- **Fixed: an image is installed with `_replace_file`.** `_download_image_atomically` ended with a bare `os.replace`, so a cover that a viewer, an indexer or a virus scanner holds open for a moment failed at once on
+  Windows, without the short retry (`file_replace_attempts`, `file_replace_delay`) that the manifest and its copies get. The image now goes through `_replace_file` like everything else. It was the only bare
+  `os.replace` left outside `_replace_file` itself.
+- **DIFFERENCE: an installed image has normal permissions.** Since 0.5.66 the temporary file came from `tempfile.mkstemp`, which makes it private, and the image kept that: on Linux and macOS every cover and background
+  was mode `0600` (measured: an ordinary downloaded file `0644`, an installed image `0600`, also when it replaced an image that was `0664`), so another user or service (a media server, a NAS share, a second account)
+  could not read the covers. Now the temporary file is created with the default permissions of a new file (`0666` minus the umask of the user, the same as every other download; the new `_create_image_temp_file`,
+  with a random name and `O_EXCL`, so an existing file or link of that name is never reused), and an image that replaces another one gets the permissions of the old one (`shutil.copymode`, as the manifest does).
+  Images that are already on disk change only when they are next replaced. Nothing changes on Windows.
+- **DIFFERENCE: a failed image says why.** The two warnings were only "Could not download cover image" and "Could not download background image", so a locked cover looked like a network problem. They now end with
+  the reason: `Could not download cover image (PermissionError: ...)`, `(OSError: network unavailable)`, or only the name of the error when it has no message (`_error_text`). The start of the line is unchanged. The
+  text passes the secret filter of 0.5.98 like every other line.
+- **Not changed:** an image that is still locked after the retries is still a warning and the run goes on, with the old image in place. Known issues: the `shutil.move` calls have no such retry (new item below).
+- **Tests:** 9 new, in `tests/test_image_handling.py` (class `ImageInstallTests`): a briefly locked image is retried and installed (the temporary file is next to the image), one that stays locked keeps the old image
+  and leaves no temporary file, the temporary file never takes an existing name, a new image follows the umask (`022`, `077`, `002`), a replaced image keeps the old permissions (`664`, `600`, `640`), the three
+  warnings say why (a failed cover, a failed background, a locked cover) and `_error_text`. Eight fail on 0.5.98. 15 mutations of the new code were checked, all caught; one more, dropping `O_BINARY`, changes
+  nothing on Linux and can only matter on Windows, so it is not testable here.
 
 ## 0.5.98 - 01.12.2026 - the log hides more secrets, keeps the file name of a failed download, and never writes a line it could not check
 
