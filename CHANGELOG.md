@@ -29,6 +29,38 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
 
+## 0.5.98 - 01.12.2026 - the log hides more secrets, keeps the file name of a failed download, and never writes a line it could not check
+
+Finding E of the static review of 0.5.76. The filter of entry 0.5.69 was tested against concrete lines before it was changed, and it let through much more than it should: `passwd`, `login_code`, `login_token`,
+`totp_token`, `login[password]` and `login[_token]` in any shape (`login_code=...` slipped through because the old rule wanted `code` as a whole word), every quoted pair except three names, `Authorization: Basic ...`,
+cookies, and any line the filter could not clean, which was written unchanged. Nothing was seen in a real log (the log of a 0.5.95 run held no addresses at all); this closes the gap before it is seen.
+
+- **Fixed: more names are hidden** (`name=value`, `'name': 'value'`, `"name": "value"`, and `name: value`). Hidden as before: `client_secret`, `refresh_token`, `access_token`, `password`, `token`, `code`.
+  New: `passwd`, `login_code`, `login_token`, `totp_token`, `login[password]`, `login[_token]` (also written `login%5B...%5D`), `second_step_authentication[...]`, any name that ends in `token`, `secret`,
+  `password`, `passwd`, `signature` or `hmac` (`x_token`, `__token__`, `csrf_token`, `x-amz-signature`, ...), `sig`, `api_key`/`apikey`, `session_id`/`sessionid`. `code` and `sig` are also ordinary words ("status code: 404"),
+  so they are hidden only as `name=value` and as a quoted pair; the other names also as `name: value`. A quoted value is hidden to its closing quote, also when it holds the other kind of quote, and to the end of the
+  line when the quote is missing.
+- **Fixed: headers.** `Authorization:` of any scheme (`Basic`, `Bearer`, `Digest`, `Token`, `OAuth`, `Negotiate`, `NTLM`, or none) keeps the scheme and hides the value; `Cookie:` and `Set-Cookie:` are hidden as a whole,
+  also in a printed dictionary. A `Bearer ...` outside a header is hidden as before.
+- **DIFFERENCE: a failed download keeps the path and the file name of its address.** GOG's download links carry the token in the path:
+  `https://gog-cdn-fastly.gog.com/token=nva=...~dirs=6~token=.../secure/offline/<ids>/setup_game_....exe` (the shape was taken from a real link; the tests use made-up values). The old rule hid everything after
+  `token=` up to the end of the address, so a failure was logged as `.../token=***` and could not be told apart from another. Now a path segment of `~`-joined pairs that holds `token=` or `hmac=` becomes `token=***`
+  and the rest stays: `.../token=***/secure/offline/<ids>/setup_game_....exe`. The values after `name=` in a query are still hidden up to the next `&`, space or quote, as before.
+- **Fixed: the filter fails closed.** If a record cannot be cleaned, or its message cannot even be built (a wrong number of arguments, an argument that cannot be printed), the line that is written is the fixed note
+  `log line withheld: it could not be checked for secrets (<name of the error>)`, and nothing of the original: not the message, not the arguments, not the traceback, not the stack info. Before, the record was passed on
+  as it was, and Python's own "Logging error" report then printed its message and arguments to stderr. The record is still never dropped and the run is never stopped by it. The stack info of a record is now cleaned
+  like its traceback.
+- **Not changed:** the user name stays visible (the log says "attempting Galaxy login as ..." on purpose); plain `key`, `id` and `session` are not hidden (too often harmless); the names of signed links other than
+  `token`/`hmac`/`signature`/`sig`/`api_key` are not known, because the only real link seen has the token in the path; entries written by earlier versions (see 0.5.69); a password with spaces after `password: `
+  is hidden only up to its first space; argparse prints the arguments it does not recognise on stderr (for example a password typed in the wrong place on the command line), outside the log.
+- **Tests:** 21 new, in the new `tests/test_secret_filter.py`: every name in every shape (26 strong names, 2 weak ones), the login form with the user name left visible, headers and cookies, quotes inside a value, the signed
+  link in several places (also in a request error), text that must not be touched (17 samples), applying the filter twice, a very long line cleaned in time (the prefix of a name is bounded to 40 characters, because an
+  unbounded one made a line of 100 000 characters take minutes), a record that cannot be cleaned, a message that cannot be built (nothing reaches stderr), a wrong number of arguments, a traceback that cannot be
+  formatted, secrets in a traceback and in the stack info, and a clean record left as it is. 14 of them fail on 0.5.97. The 8 existing tests in `tests/test_request_retry.py` (`RedactionTests`) pass unchanged.
+  34 mutations were checked, all caught. Three of the first mutations were not valid (one did not compile, one changed nothing, one was a different mutation than meant) and were redone; one real mutation survived at
+  first (a missing `stack_info` clean-up on the failure path), and so did a bare `Bearer` rule, both now tested; one was equivalent (the optional `Set-` in the cookie rule, which the word boundary makes
+  redundant) and the code was simplified instead.
+
 ## 0.5.97 - 30.11.2026 - the other copies kept before a manifest is replaced are atomic too
 
 The follow-up to 0.5.96 (the known issue it recorded). Three more copies were still made by a plain `shutil.copyfile` onto the final name, so a kill, Ctrl-C or full disk in the middle left a cut-off file.
