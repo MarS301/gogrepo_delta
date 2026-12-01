@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.97'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.98'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -299,10 +299,25 @@ rootLogger.setLevel(logging.DEBUG)
 
 # Entry 69: secrets never reach the log. A failed request is logged with its full address, and the address of the token server holds the
 # refresh token (and, for the login, the one-time code) in its query string; the error text of requests repeats it.
-_SECRET_NAMES = r'client_secret|refresh_token|access_token|password|token|code'
+# Entry 98: more names (the login form, signed download links, headers), the shapes "name: value" and "'name': 'value'", the token of a download
+# link that sits in the PATH, and a filter that fails closed (a line that cannot be checked is withheld, not written).
+_SECRET_BRACKETS = r'(?:\[|%5B)', r'(?:\]|%5D)'            # login[password] is also written login%5Bpassword%5D in an address
+_SECRET_NAMES_STRONG = (
+    r'[A-Za-z0-9_.-]{0,40}(?:token|secret|password|passwd|signature|hmac)_*'                 # refresh_token, x_token, __token__, csrf_token, client_secret, ...
+    r'|login_code|api[_-]?key|session[_-]?id'
+    r'|login' + _SECRET_BRACKETS[0] + r'(?:password|_token)' + _SECRET_BRACKETS[1]
+    + r'|second_step_authentication(?:' + _SECRET_BRACKETS[0] + r'[^\]%=&\s]*' + _SECRET_BRACKETS[1] + r')+')
+_SECRET_NAMES = r'(?:' + _SECRET_NAMES_STRONG + r'|code|sig)'     # "code" and "sig" are also names in ordinary text ("status code: 404"): only with "="
+_SECRET_NAMES_STRONG = r'(?:' + _SECRET_NAMES_STRONG + r')'
+_AUTH_SCHEMES = r'(?:Basic|Bearer|Digest|Token|OAuth|Negotiate|NTLM)'
 _SECRET_PATTERNS = (
-    (re.compile(r'(?i)(?<![A-Za-z0-9_])((?:' + _SECRET_NAMES + r')=)[^&\s\'"<>]+'), r'\1***'),                 # ?refresh_token=abc&...
-    (re.compile(r'(?i)(["\']?(?:client_secret|refresh_token|access_token)["\']?\s*[:=]\s*["\'])[^"\']+'), r'\1***'),   # "refresh_token": "abc"
+    # a signed download link: .../token=nva=1700000000~dirs=6~token=0123abcd/secure/offline/... (the token is a path segment; keep the rest of the address)
+    (re.compile(r'(?i)(?<=/)(?=[^/\s\'"<>?&]*(?<![A-Za-z0-9])(?:token|hmac)=)[^/\s\'"<>?&]+'), r'token=***'),
+    (re.compile(r'(?i)(?<![A-Za-z0-9_])(' + _SECRET_NAMES + r'=)(?!\*\*\*(?![A-Za-z0-9*]))[^&\s\'"<>]+'), r'\1***'),                # ?refresh_token=abc&...
+    (re.compile(r'(?i)(["\']?' + _SECRET_NAMES + r'["\']?\s*[:=]\s*)(["\'])(?:(?!\2).)*?(?:\2|(?=\n)|\Z)'), r'\1\2***\2'),   # "refresh_token": "abc"
+    (re.compile(r'(?i)(?<![A-Za-z0-9_])(' + _SECRET_NAMES_STRONG + r'["\']?\s*:[ \t]*)(?![\"\'*])[^\s,;\'"<>})\]&]+'), r'\1***'),      # password: abc
+    (re.compile(r'(?i)\b(Authorization["\']?\s*[:=]\s*["\']?(?:' + _AUTH_SCHEMES + r'[ \t]+)?)[^\s,;\'"<>}]+'), r'\1***'),   # Authorization: Basic abc
+    (re.compile(r'(?i)\b(Cookie["\']?\s*[:=]\s*["\']?)[^\r\n\'"]+'), r'\1***'),                                       # Cookie: a=b; c=d, also Set-Cookie: (the \b is inside it)
     (re.compile(r'(?i)\b(Bearer)\s+[A-Za-z0-9._~+/=-]+'), r'\1 ***'),                                              # Authorization header
 )
 
@@ -313,7 +328,9 @@ def redact_secrets(text):
     return text
 
 class SecretFilter(logging.Filter):
-    """Removes secrets from a log record (its message and its traceback) before any handler writes it. Never drops a record."""
+    """Removes secrets from a log record (its message, its traceback and its stack info) before any handler writes it. Never drops a record.
+    Fails closed (entry 98): if the record cannot be cleaned, or its message cannot even be built, the line that is written is a fixed note and
+    nothing of the original: not the message, not the arguments, not the traceback."""
     def filter(self, record):
         try:
             message = record.getMessage()
@@ -324,8 +341,11 @@ class SecretFilter(logging.Filter):
                 record.exc_text = logging.Formatter().formatException(record.exc_info)
             if record.exc_text:
                 record.exc_text = redact_secrets(record.exc_text)
-        except Exception:       # a record that cannot be cleaned is left to the handler, which reports its own formatting problems
-            pass
+            if record.stack_info:
+                record.stack_info = redact_secrets(record.stack_info)
+        except Exception as e:
+            record.msg, record.args = 'log line withheld: it could not be checked for secrets (%s)' % type(e).__name__, ()
+            record.exc_info = record.exc_text = record.stack_info = None
         return True
 # Refactoring (fix): when output goes to a file or pipe (a scheduled task, "> log.txt"), Windows uses its legacy code
 # page (e.g. cp1252), which cannot hold Chinese, Japanese, ... game titles. Every such log line then failed with a
