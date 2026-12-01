@@ -51,6 +51,98 @@ class RecoveryTests(unittest.TestCase):
             f.write(content)
 
 
+class RestoreCopyTests(RecoveryTests):
+    """Entry 0.5.96: the backup is copied over the manifest through a unique temporary file, not through the fixed name <file>.tmp."""
+
+    def test_the_restored_manifest_is_a_complete_copy_and_the_backup_stays(self):
+        self.damage_manifest()
+        items, _ = self.load()
+        self.assertEqual(items, self.old_items)
+        self.assertEqual(self.text(MANIFEST), self.backup_text)
+        self.assertEqual(self.text(BACKUP), self.backup_text)
+        self.assertEqual(glob.glob('*.tmp'), [])
+
+    def test_a_failed_copy_leaves_the_damaged_manifest_and_no_temporary_file(self):
+        self.damage_manifest('{ "items": [ broken')
+        real_replace_file = g._replace_file
+
+        def locked_manifest(src, dst, *a, **k):                                 # the damaged file is kept first (also with _replace_file since 0.5.97)
+            if os.path.basename(dst) == MANIFEST:
+                raise PermissionError('locked by the virus scanner')
+            return real_replace_file(src, dst, *a, **k)
+        with mock.patch.object(g, '_replace_file', locked_manifest):
+            with self.assertRaises(PermissionError):
+                self.load()
+        self.assertEqual(self.text(MANIFEST), '{ "items": [ broken')            # nothing was put in place
+        self.assertEqual(self.text(BACKUP), self.backup_text)
+        self.assertTrue(os.path.exists(MANIFEST + '.damaged'))                  # the damaged file was kept before the copy
+        self.assertEqual(glob.glob('*.tmp'), [])
+
+    @unittest.skipIf(os.name == 'nt', 'symbolic links need rights on Windows')
+    def test_a_link_at_the_old_fixed_temporary_name_is_not_followed(self):
+        victim = os.path.join(self.dir, 'victim.txt')
+        with open(victim, 'w', encoding='utf-8') as f:
+            f.write('not yours')
+        try:
+            os.symlink(victim, MANIFEST + g.TEMP_EXT)
+        except OSError as e:
+            self.skipTest('cannot make a symbolic link here: %s' % e)
+        self.damage_manifest()
+        items, _ = self.load()
+        self.assertEqual(items, self.old_items)
+        self.assertEqual(self.text(victim), 'not yours')
+        self.assertEqual(self.text(MANIFEST), self.backup_text)
+
+
+class KeptCopyTests(RecoveryTests):
+    """Entry 0.5.97: the copies that are kept before a manifest is replaced (<file>.damaged, <file>.oldbackup) are made atomically too."""
+
+    def test_a_copy_that_dies_halfway_leaves_no_cut_off_damaged_file(self):
+        for exc in (KeyboardInterrupt(), OSError('disk full')):
+            with self.subTest(exc=type(exc).__name__):
+                self.damage_manifest('damaged content')
+                with self.terminal():
+                    with _bootstrap.copy_that_dies_halfway(exc):
+                        with self.assertRaises(type(exc)):
+                            g.load_manifest()
+                self.assertEqual(self.text(MANIFEST), 'damaged content')           # nothing was replaced
+                self.assertFalse(os.path.exists(MANIFEST + '.damaged'))
+                self.assertEqual(self.text(BACKUP), self.backup_text)
+                self.assertEqual(glob.glob('*.tmp'), [])
+
+    def test_a_copy_that_dies_halfway_leaves_no_cut_off_old_backup(self):
+        for exc in (KeyboardInterrupt(), OSError('disk full')):
+            with self.subTest(exc=type(exc).__name__):
+                if os.path.exists(MANIFEST):
+                    self.remove_manifest()
+                with self.terminal(answers=['n', 'y']):                            # no to the backup, yes to a new manifest
+                    with _bootstrap.copy_that_dies_halfway(exc):
+                        with self.assertRaises(type(exc)):
+                            g.load_manifest()
+                self.assertFalse(os.path.exists(MANIFEST + '.oldbackup'))
+                self.assertEqual(self.text(BACKUP), self.backup_text)
+                self.assertEqual(glob.glob('*.tmp'), [])
+
+
+    def test_the_messages_name_the_kept_copies(self):
+        self.damage_manifest('damaged content')
+        with self.assertLogs('gogrepoc', level='INFO') as logs:
+            with self.terminal(answers=['n', 'y']):                                # no to the backup, yes to a new manifest
+                g.load_manifest()
+        text = '\n'.join(logs.output)
+        self.assertIn("the damaged file was kept as '%s'" % (MANIFEST + '.damaged'), text)
+        self.assertIn("the old backup was kept as '%s'" % (MANIFEST + '.oldbackup'), text)
+
+    def test_the_name_of_the_copy_is_returned_also_when_it_gets_a_time_stamp(self):
+        with open('source.txt', 'w', encoding='utf-8') as f:
+            f.write('content')
+        first = g._keep_copy('source.txt', 'kept.txt')
+        second = g._keep_copy('source.txt', 'kept.txt')
+        self.assertEqual(first, 'kept.txt')
+        self.assertTrue(second.startswith('kept.txt.') and second != first)
+        self.assertEqual(self.text(second), 'content')
+
+
 class MissingManifestTests(RecoveryTests):
     def test_without_manifest_and_backup_it_is_the_first_run(self):
         os.remove(MANIFEST)

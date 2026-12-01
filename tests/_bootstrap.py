@@ -3,7 +3,7 @@
 The script needs requests, html5lib and psutil at import time. If html5lib/psutil are not installed
 (for example in a bare CI container) harmless empty stand-ins are used so the pure-logic tests can
 still run; none of the code under test touches them."""
-import atexit, importlib.util, os, shutil, sys, tempfile, types
+import atexit, contextlib, importlib.util, os, shutil, sys, tempfile, types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -92,6 +92,26 @@ if not hasattr(_unittest.TestCase, 'assertNoLogs'):
 def without_old_python_warning(stderr):
     """stderr (bytes) of a run of the program without the one line that it prints on a Python older than 3.10 (README: best effort)."""
     return b''.join(line for line in stderr.splitlines(True) if not line.startswith(b'Warning: Python '))
+
+
+def copy_that_dies_halfway(exc):
+    """Context manager: every copy of a file, by path (shutil.copyfile) or by open files (shutil.copyfileobj), writes a few bytes of the
+    copy and then raises `exc` (a crash, Ctrl-C or a full disk in the middle of a copy). A copy that is not atomic is left cut off."""
+    from unittest import mock
+
+    def by_files(src, dst, *args, **kwargs):
+        dst.write(src.read(5))
+        dst.flush()
+        raise exc
+
+    def by_path(src, dst, *args, **kwargs):
+        with open(dst, 'wb') as half:
+            half.write(b'half')
+        raise exc
+    stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch.object(shutil, 'copyfileobj', by_files))
+    stack.enter_context(mock.patch.object(shutil, 'copyfile', by_path))
+    return stack
 
 
 def has_cryptography():
