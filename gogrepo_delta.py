@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.99'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.100'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -1380,6 +1380,8 @@ def _restore_manifest_from_backup(filepath, backup):
     try:                                                    # make sure the backup is usable before anything is replaced
         with open(backup, mode='r', encoding='utf-8') as r:
             items = parse_manifest_text(r.read(), filepath, save_repair=False)
+    except ManifestTooNew as e:
+        _stop_for_newer_manifest(backup, e.version, 'backup copy')
     except (OSError, UnicodeDecodeError, ManifestDamaged) as e:
         error("The backup copy is not usable either (%s). Nothing was changed." % e)
         raise SystemExit(1)
@@ -1465,6 +1467,8 @@ def load_manifest(filepath=MANIFEST_FILENAME, require_existing=False):
         raise SystemExit(1)
     try:
         return parse_manifest_text(ad, filepath)
+    except ManifestTooNew as e:
+        _stop_for_newer_manifest(filepath, e.version)
     except ManifestDamaged as e:
         return recover_manifest(filepath, "is damaged (%s)" % e)
 
@@ -1804,18 +1808,55 @@ class ManifestDamaged(Exception):
     """A manifest file whose content cannot be read."""
 
 
+class ManifestTooNew(Exception):
+    """A manifest in the JSON format whose format number is higher than this program reads (0.5.100). It is not damaged, so it must never be
+    'recovered' (replaced by the backup or by a new manifest): the program stops and says that it needs to be updated. Not a ManifestDamaged."""
+    def __init__(self, version):
+        Exception.__init__(self, version)
+        self.version = version
+
+
 def manifest_from_json(text):
-    """Items of a manifest in the JSON format; None if `text` is in the old format. Raises ManifestDamaged if the JSON is broken."""
+    """Items of a manifest in the JSON format; None if `text` is in the old format. Raises ManifestDamaged if the JSON is broken, and
+    ManifestTooNew if its format number is higher than MANIFEST_JSON_VERSION.
+    Only the envelope is checked (0.5.100), not the items: the format number (a whole number of 1 or more; a file without one is read as format 1)
+    and `games` (a count, when present; it is NOT compared with the number of items, because the resume file holds one item more, its properties
+    record). The format number is checked first: a newer format may change anything else."""
     if text.lstrip()[:1] != '{':          # the JSON format starts with '{', the old one with '#' or '['
         return None
     try:
         data = json.loads(text, object_hook=_attrdict_from_json_object)
+        if 'gogrepoc_manifest' in data:
+            version = data['gogrepoc_manifest']
+            if isinstance(version, bool) or not isinstance(version, int):
+                raise ValueError("the format number 'gogrepoc_manifest' is not a whole number")
+            if version < 1:
+                raise ValueError("the format number 'gogrepoc_manifest' is below 1")
+            if version > MANIFEST_JSON_VERSION:
+                raise ManifestTooNew(version)
+        if 'games' in data:
+            games = data['games']
+            if isinstance(games, bool) or not isinstance(games, int) or games < 0:
+                raise ValueError("'games' is not a count")
         items = data['items']
         if not isinstance(items, list):
             raise ValueError("'items' is not a list")
     except (ValueError, KeyError, TypeError) as e:
         raise ManifestDamaged(str(e))
     return items
+
+
+def _newer_format_text(version):
+    return "was written in a newer format (%d; this program, version %s, reads formats up to %d), most likely by a newer version of this program" % (
+        version, __version__, MANIFEST_JSON_VERSION)
+
+
+def _stop_for_newer_manifest(filepath, version, what='manifest file'):
+    """The manifest (or its backup copy) is in a format that this program does not know: say so and stop (exit status 1). Nothing is changed,
+    and neither the backup copy nor a new manifest is offered: the file is not damaged."""
+    error("The %s '%s' %s. Update this program to go on. Nothing was changed: the manifest and its backup copy were not touched, no backup copy was "
+          "restored and no new manifest was started." % (what, filepath, _newer_format_text(version)))
+    raise SystemExit(1)
 
 def keep_legacy_copy(filepath):
     """Before the first JSON save over a manifest in the old format: keep that file as <file>.legacy, once.
@@ -1888,6 +1929,8 @@ def load_resume_manifest(filepath=RESUME_MANIFEST_FILENAME):
         if items is None:                   # the old format: Python literals, read without running anything. The text is not changed first (a text
                                             # replacement of '{' and '}' would also change braces inside titles and changelogs)
             items = _load_legacy_literal(re.sub(r"'size': ([0-9]+)L,", r"'size': \1,", text))
+    except ManifestTooNew as e:
+        _stop_for_resume_file(filepath, _newer_format_text(e.version))
     except ManifestDamaged as e:
         _stop_for_resume_file(filepath, "is damaged (%s)" % e)
     except Exception as e:                  # a damaged old-format file can raise any of several errors

@@ -34,6 +34,27 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
 
+## 0.5.100 - 01.12.2026 - the format number of a manifest is checked: a newer format stops the program instead of being misread
+
+Finding C of the static review of 0.5.76, done after looking at a real manifest (format 1, 77 games; the envelope is exactly `games`, `gogrepoc_manifest` and `items`, with the count equal to the number of items; written on Windows
+with CRLF line endings and no newline at the end; it loads, and it is accepted unchanged by the new checks). `manifest_from_json` ignored `MANIFEST_JSON_VERSION`: a file from a newer version of this program would have been read as
+format 1, misread or damaged by the next save, and the first problem would have been offered the "use the backup copy?" recovery, which is wrong for a file that is not damaged.
+
+- **DIFFERENCE: a manifest with a format number higher than this program reads stops the program.** The reader raises the new `ManifestTooNew` (not a `ManifestDamaged`, so no recovery handler catches it), and
+  `load_manifest` stops with exit status 1 and a message: "The manifest file '...' was written in a newer format (2; this program, version 0.5.100, reads formats up to 1), most likely by a newer version of this program.
+  Update this program to go on. Nothing was changed: the manifest and its backup copy were not touched, no backup copy was restored and no new manifest was started." It asks nothing, `-usebackup` does not restore the backup over
+  it, a run that cannot ask is not told to delete the manifest, and `update` is not offered a new, empty one. A damaged manifest whose backup copy is in a newer format stops the same way, naming the backup copy, before
+  anything is replaced or kept as `.damaged`. The resume file stops through `_stop_for_resume_file` ("The resume file '...' was written in a newer format ..., Nothing was changed, ..."), never as "nothing to resume".
+- **DIFFERENCE: a format number that is not a whole number of 1 or more is damage** (text, `true`/`false`, `null`, a decimal such as `1.0`, a list, 0, a negative number), and so is a game count (`games`) that is not a whole
+  number of 0 or more. They go through the existing recovery (use the backup copy?) like any other damaged manifest. Before, both were ignored.
+- **Unchanged on purpose:** a file without a format number is read as format 1 (this program always writes it, a hand-made file might lack it); `games` is not compared with the number of items, because the resume
+  file holds one item more than its count (its properties record); the items are not checked beyond the list they are in; the format number is checked before everything else, because a newer format may change any of it;
+  the old format, the writing side and the format number written (still 1) are untouched.
+- **Tests:** 21 new, in the new `tests/test_manifest_version.py`, with made-up data in the shape of the real file (CRLF, no final newline, keys in alphabetical order): the envelope of a real manifest, no format number, an empty
+  manifest, newer formats (also before the items are looked at), eleven kinds of bad format number, seven kinds of bad count and four good ones, the stop for a manifest, for `-usebackup`, for a run that cannot ask, for `update`,
+  without a backup, for a newer backup next to a damaged manifest, the recovery for a bad format number, a current manifest that still loads, and the resume file in three cases. 17 of them fail on 0.5.99. 31 mutations were
+  checked and all caught; one of the first was not valid (a syntax error) and was redone, and a check I had written for "the JSON is not an object" was removed as unreachable (the text must start with `{`).
+
 ## 0.5.99 - 01.12.2026 - images are installed with the retry for a locked file, get normal permissions, and say why they failed
 
 Finding H of the static review of 0.5.76, with two details found while looking at it.
