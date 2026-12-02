@@ -1,4 +1,5 @@
 import os
+import stat
 import tempfile
 import unittest
 from unittest import mock
@@ -144,6 +145,127 @@ class ImageHandlingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app._download_image_from_item_key(None, item, 'image_url', self.images, self.orphans, False)
         self.assertFalse(os.path.exists(os.path.join(self.root, 'outside.jpg')))
+
+
+class ImageInstallTests(unittest.TestCase):
+    """Entry 0.5.99: an image is installed with _replace_file (the retry for a briefly locked file), gets the permissions of a normal file
+    (or of the image it replaces), and a failed image says why."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = self.temp.name
+        self.destination = os.path.join(self.root, '!images', 'image_url', 'images.gog.com', 'cover.jpg')
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def put_old_image(self, content=b'old cover'):
+        os.makedirs(os.path.dirname(self.destination), exist_ok=True)
+        with open(self.destination, 'wb') as stream:
+            stream.write(content)
+
+    def read(self):
+        with open(self.destination, 'rb') as stream:
+            return stream.read()
+
+    def leftovers(self):
+        return [n for _, _, files in os.walk(self.root) for n in files if n.endswith('.tmp')]
+
+    def install(self, content=b'new cover'):
+        with mock.patch.object(app, 'request', return_value=FakeResponse(content)):
+            return app._download_image_atomically(None, 'https://images.gog.com/cover.jpg', self.destination)
+
+    def test_a_briefly_locked_image_is_retried_and_then_installed(self):
+        self.put_old_image()
+        real_replace, calls = os.replace, []
+
+        def locked_twice(src, dst):
+            calls.append((src, dst))
+            if len(calls) <= 2:
+                raise PermissionError('locked by the virus scanner')
+            return real_replace(src, dst)
+        with mock.patch.object(app.os, 'replace', locked_twice), mock.patch.object(app.time, 'sleep') as slept:
+            self.assertTrue(self.install())
+        self.assertEqual(self.read(), b'new cover')
+        self.assertEqual(len(calls), 3)
+        self.assertEqual({os.path.dirname(src) for src, _ in calls}, {os.path.dirname(self.destination)})     # the temporary file is next to the image
+        self.assertEqual({dst for _, dst in calls}, {self.destination})
+        self.assertEqual(slept.call_count, 2)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_an_image_that_stays_locked_keeps_the_old_image_and_leaves_no_temporary_file(self):
+        self.put_old_image()
+        with mock.patch.object(app.os, 'replace', side_effect=PermissionError('locked')), mock.patch.object(app.time, 'sleep'):
+            with self.assertRaises(PermissionError):
+                self.install()
+        self.assertEqual(self.read(), b'old cover')
+        self.assertEqual(self.leftovers(), [])
+
+    def test_the_temporary_file_never_takes_the_name_of_an_existing_file(self):
+        os.makedirs(os.path.dirname(self.destination))
+        taken = os.path.join(os.path.dirname(self.destination), '.gogrepo-image-%s.tmp' % ('11' * 8))
+        with open(taken, 'wb') as stream:
+            stream.write(b'someone else')
+        names = iter([bytes.fromhex('11' * 8), bytes.fromhex('11' * 8), bytes.fromhex('22' * 8)])
+        with mock.patch.object(app.os, 'urandom', lambda n: next(names)):
+            fd, path = app._create_image_temp_file(os.path.dirname(self.destination))
+        os.close(fd)
+        self.assertEqual(os.path.dirname(path), os.path.dirname(self.destination))
+        self.assertEqual(os.path.basename(path), '.gogrepo-image-%s.tmp' % ('22' * 8))
+        with open(taken, 'rb') as stream:
+            self.assertEqual(stream.read(), b'someone else')
+
+    def mode_of(self, path):
+        return stat.S_IMODE(os.stat(path).st_mode)
+
+    def with_umask(self, mask):
+        previous = os.umask(mask)
+        self.addCleanup(os.umask, previous)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX permissions')
+    def test_a_new_image_gets_the_default_permissions_of_the_users_umask(self):
+        for mask, expected in ((0o022, 0o644), (0o077, 0o600), (0o002, 0o664)):
+            with self.subTest(umask=oct(mask)):
+                self.with_umask(mask)
+                if os.path.exists(self.destination):
+                    os.remove(self.destination)
+                self.install()
+                self.assertEqual(self.mode_of(self.destination), expected)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX permissions')
+    def test_a_replaced_image_keeps_the_permissions_of_the_old_one(self):
+        self.with_umask(0o022)
+        for old_mode in (0o664, 0o600, 0o640):
+            with self.subTest(old_mode=oct(old_mode)):
+                self.put_old_image()
+                os.chmod(self.destination, old_mode)
+                self.install()
+                self.assertEqual(self.read(), b'new cover')
+                self.assertEqual(self.mode_of(self.destination), old_mode)
+
+    def test_a_failed_cover_says_why(self):
+        item = AttrDict(image_url='images.gog.com/new-cover')
+        with mock.patch.object(app, 'request', side_effect=OSError('network unavailable')), self.assertLogs('gogrepoc', level='WARNING') as logs:
+            app._download_item_images(None, item, self.root, os.path.join(self.root, '!orphaned'), False, True, False)
+        self.assertIn('Could not download cover image (OSError: network unavailable)', logs.output[0])
+
+    def test_a_failed_background_says_why(self):
+        item = AttrDict(bg_url='images.gog.com/new-background')
+        with mock.patch.object(app, 'request', side_effect=OSError('network unavailable')), self.assertLogs('gogrepoc', level='WARNING') as logs:
+            app._download_item_images(None, item, self.root, os.path.join(self.root, '!orphaned'), True, False, False)
+        self.assertIn('Could not download background image (OSError: network unavailable)', logs.output[0])
+
+    def test_a_locked_cover_is_reported_as_locked_not_as_a_network_problem(self):
+        item = AttrDict(image_url='images.gog.com/new-cover')
+        with mock.patch.object(app, 'request', return_value=FakeResponse(b'new cover')), \
+                mock.patch.object(app.os, 'replace', side_effect=PermissionError('locked by the virus scanner')), \
+                mock.patch.object(app.time, 'sleep'), self.assertLogs('gogrepoc', level='WARNING') as logs:
+            app._download_item_images(None, item, self.root, os.path.join(self.root, '!orphaned'), False, True, False)
+        self.assertIn('Could not download cover image (PermissionError: locked by the virus scanner)', logs.output[0])
+
+    def test_an_error_without_a_message_is_described_by_its_name(self):
+        self.assertEqual('OSError', app._error_text(OSError()))
+        self.assertEqual('ValueError: bad value', app._error_text(ValueError('bad value')))
 
 
 if __name__ == '__main__':
