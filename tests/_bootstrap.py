@@ -10,7 +10,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The script keeps its data (gog-manifest.dat, gogrepo.log, the config file, ...) in the folder it is started from, and a command that
 # saves the manifest writes there. A test must never do that in the folder the tests were started from: that may be the folder of a
 # real library, and its manifest would be overwritten. So the whole test run happens in a scratch folder that is removed at the end.
-# This is done before the script is imported (it opens gogrepo.log in the current folder when it is loaded).
+# This is done before the script is imported: importing it reads gogrepo_delta.cfg from the current folder and fixes the path of gogrepo.log there
+# (the log file itself is opened only when the first line is written to it).
 LAUNCH_DIR = os.getcwd()
 SCRATCH_DIR = os.path.realpath(tempfile.mkdtemp(prefix='gogrepo_delta_cwd_'))
 os.chdir(SCRATCH_DIR)

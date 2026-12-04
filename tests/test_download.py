@@ -1,7 +1,7 @@
 """Behaviour of cmd_download, checked against explicit expectations (not against another version).
 
 Each scenario starts a local fake GOG server (tests/download_rig/rig.py), runs cmd_download against a
-temporary folder and looks at the result. Needs no network. Takes about a minute."""
+temporary folder and looks at the result. Needs no network. Takes about half a minute."""
 import functools
 import os
 import sys
