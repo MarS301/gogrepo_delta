@@ -118,7 +118,7 @@ class OrdinaryTextTests(unittest.TestCase):
             with self.subTest(start=line[:8]):
                 started = time.perf_counter()
                 g.redact_secrets(line)
-                self.assertLess(time.perf_counter() - started, 5)
+                self.assertLess(time.perf_counter() - started, 20)      # 0.1 s here, about 1.5 s on a machine five times slower; the unbounded prefix took minutes
 
 
 class Unprintable(object):

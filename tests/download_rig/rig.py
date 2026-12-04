@@ -5,7 +5,11 @@ describe a manifest plus the starting state on disk, and run() executes cmd_down
 observable: file tree, manifest, log lines, exception, HTTP requests, Windows/POSIX preallocation calls.
 
 Compare two versions of the script:  python rig.py OLD/gogrepo_delta.py NEW/gogrepo_delta.py [scenario ...]
-test_download.py uses run() to check the current script against explicit expectations."""
+test_download.py uses run() to check the current script against explicit expectations.
+
+run() shortens the wait of the progress loop of cmd_download (DOWNLOAD_PROGRESS_INTERVAL, 1 second by default) to PROGRESS_INTERVAL: the loop only
+polls the worker threads and prints progress lines (which the snapshot leaves out), so a scenario takes milliseconds instead of a second or more. A scenario
+that needs the real wait puts its own (mod, 'DOWNLOAD_PROGRESS_INTERVAL', value) into its 'patch' list: those patches are applied after the defaults."""
 import contextlib, hashlib, importlib.util, logging, os, pprint, random, re, shutil, sys, tempfile, threading, time, types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -99,6 +103,7 @@ class World:
                  changelog='', has_updates=False, serial='', bg_url='', image_url='', downloads=[], galaxyDownloads=[], sharedDownloads=[], extras=[])
         g.update(kw); self.items.append(g); return g
 
+PROGRESS_INTERVAL = 0.01      # seconds the progress loop of cmd_download sleeps between two looks at its workers (the script's default is 1)
 DEFAULTS = dict(skipextras=False, skipids=[], dryrun=False, ids=[], os_list=['windows', 'linux', 'mac'], lang_list=['en', 'de'],
                 skipgalaxy=False, skipstandalone=False, skipshared=False, skipfiles=[], covers=False, backgrounds=False,
                 skippreallocation=False, clean_old_images=False, downloadLimit=None)
@@ -698,6 +703,7 @@ def _run(mod, name):
         if spec.get('fallocate_fails'): raise OSError('simulated')
         return (real_fallocate or emulated_fallocate)(fd, offset, length)
     patches = [(mod, 'request', patched_request), (mod, 'get_fs_type', fake_fs), (mod, 'HTTP_RETRY_DELAY', 0), (mod, 'HTTP_RETRY_COUNT', 1),
+               (mod, 'DOWNLOAD_PROGRESS_INTERVAL', PROGRESS_INTERVAL),
                (mod, 'HTTP_TIMEOUT', spec.get('timeout', mod.HTTP_TIMEOUT)), (os, 'posix_fallocate', fallocate)]
     patches.append((platform, 'system', lambda: plat))
     if plat == 'Windows': patches.append((ctypes, 'windll', SimpleNamespace(kernel32=FakeKernel32(calls, spec.get('windows_fail'), spec.get('windows_fail_late'), spec.get('windows_raises')))))

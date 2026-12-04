@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.100'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.102'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -1211,20 +1211,29 @@ def path_preserving_split_ext(path):
     root, extension = os.path.splitext(os.path.basename(path))
     return [os.path.join(os.path.dirname(path), root), extension]
 
+MAX_CLASH_COUNT = 1000          # numbered names "(1)" ... "(1000)" that move_with_increment_on_clash tries before it gives up
+
 def move_with_increment_on_clash(src,dst,count=0):
-    if (count == 0):
-        potDst = dst
-    else:
-        if os.path.isdir(dst):
-            potDst =  dst + "(" +str(count) + ")"
+    """Move `src` to `dst`; if a file is there, to the first free numbered name: setup.exe -> setup(1).exe, setup(2).exe, ...
+    (an existing folder receives `src` inside it, as shutil.move does). Entry 0.5.101: a loop, not a recursion (every taken name used to add
+    a stack frame, and after about 1000 the move died with a RecursionError, which is no OSError: the callers that catch OSError did not catch it),
+    and when MAX_CLASH_COUNT numbered names are taken it raises FileExistsError, which they do."""
+    while True:
+        if (count == 0):
+            potDst = dst
         else:
-            root,ext = path_preserving_split_ext(dst)
-            potDst = numbered_name(root, ext, count)
-        warn('Unresolved destination clash for "{}" detected. Trying "{}"'.format(dst,potDst))
-    if (not os.path.exists(potDst)) or (os.path.isdir(potDst)):
-        shutil.move(src,potDst)
-    else:
-        move_with_increment_on_clash(src,dst,count+1)
+            if os.path.isdir(dst):
+                potDst =  dst + "(" +str(count) + ")"
+            else:
+                root,ext = path_preserving_split_ext(dst)
+                potDst = numbered_name(root, ext, count)
+            warn('Unresolved destination clash for "{}" detected. Trying "{}"'.format(dst,potDst))
+        if (not os.path.exists(potDst)) or (os.path.isdir(potDst)):
+            shutil.move(src,potDst)
+            return
+        count += 1
+        if count > MAX_CLASH_COUNT:
+            raise FileExistsError(errno.EEXIST, "no free name found among %d numbered alternatives" % MAX_CLASH_COUNT, dst)
 
 def _attrdict_tree(value):
     """Recursively restore AttrDict access for data loaded from a literal structure."""

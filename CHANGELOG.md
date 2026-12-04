@@ -27,12 +27,60 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
   (`_rename_game_directories`, `handle_game_renames`), the orphaned files and folders (`move_with_increment_on_clash`), the move of a download from its provisional name to its final one
   (`_prepare_download_file`, `_download_worker`, `_finish_provisional_downloads`) and `cmd_import`. It is not a drop-in change: a move across drives is a copy and a delete (`os.replace` cannot do it), folders are
   moved as well as files, and a half-finished move is not atomic, so it needs a decision of its own. Nothing was seen in a real run.
+- **Importing the script has side effects** (listed in 0.5.102 as step 1 of finding J; the rest is not changed yet). `import gogrepo_delta` (1) reads `gogrepo_delta.cfg` from the current folder, or the file in
+  `GOGREPO_DELTA_CONFIG`, and a bad value ends the import with `sys.exit(1)`; (2) freezes the settings: `SETTING_VALUES` is filled from that file, 12 module constants and the two defaults of `_replace_file` are taken
+  from it when the module is loaded (the constants can be patched afterwards, the defaults cannot); (3) adds the languages of the `[languages]` section to `LANG_TABLE` and `VALID_LANG_TYPES` and warns about config
+  problems; (4) sets up logging: the console handler is bound to the `sys.stdout` of that moment, the log file path to the current folder (the file itself is opened only when the first line is written); (5) sets
+  `errors='backslashreplace'` on stdout and stderr and registers an exit hook (`flush_summarised`); (6) checks the Python version (it can exit); (7) tries optional imports (`html2text`, `blake3`, `PyQt5.QtDBus` on Linux, PyObjC on
+  macOS, `ctypes.wintypes` on Windows). It starts no threads, installs no signal handlers and changes neither the environment nor the working folder. The tests work around it: every file loads through
+  `tests/_bootstrap.py` (scratch folder, stubs, config path, handlers removed afterwards), and about 23 tests start a Python process because the import cannot be redone in-process. Planned, in this order: J-1 a bad config no
+  longer ends the import (the error is raised at startup, with the same message and exit status); J-2 the logging set-up, the stdout change and the exit hook move into an explicit start step called by `main`; J-3 the config
+  read and the frozen settings, the largest and riskiest part, only if the tests show a need.
 - A language group that contains only a patch counts as "has your language" for that system (edge case, not handled).
 - Reading the legacy manifest format is 3-4 times slower than it was with `eval` (0.7 s for a 1.2 MB file, 12 s for 23 MB); the JSON format, which is
   the default, is not affected.
 - Saving the legacy manifest format still re-formats the whole manifest on every save (the cost grows with the library); it is not the default.
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
+
+## 0.5.102 - 02.12.2026 - tests: the download rig waits 10 ms instead of a second, and the comment on importing is correct
+
+Step 1 of finding J (importing the script has side effects, which hinder isolated tests; see the known issues). Tests and test helpers only: the script is unchanged except for its version number.
+
+- **Changed (tests): the rig shortens the progress wait of `cmd_download`.** The 30 slowest tests of the suite were all download tests that waited out `DOWNLOAD_PROGRESS_INTERVAL` (1 second) at least once, and the rig never
+  shortened it. The loop only polls the worker threads and prints progress lines (the rig's snapshot leaves them out, and `test_messages` calls `_report_progress` directly), so the wait decides nothing. `tests/download_rig/rig.py`
+  now patches it to `PROGRESS_INTERVAL = 0.01` with its other default patches; a scenario that needs the real wait puts its own `(mod, 'DOWNLOAD_PROGRESS_INTERVAL', value)` into its `patch` list (applied after the defaults),
+  and older versions of the script, which `python rig.py OLD NEW` also runs, are run as before (the patch creates the attribute for the run and removes it after). Measured: one scenario (`fresh_download`) 1.59 s -> 0.59 s,
+  `tests/test_download.py` alone 36.5 s, the whole suite 152 s -> 110 s (1808 tests, all passing).
+- **Checked on a slow machine:** the 229 tests that use the rig or the progress output were run ten times, each in a fresh process, with four busy processes competing for the single core (load average 4.5 to 5.1, so the
+  tests got about a fifth of the CPU): 0 failures in all ten runs (87 to 89 s each). The tests with wall-clock limits keep their margins under that load: the three stall tests take 0.30 to 0.55 s against limits of 4 to 5 s
+  (`test_download_loop.py`, `test_review_fixes.py`, `test_wishlist.py`).
+- **Changed (tests): the time limit of `test_a_very_long_line_is_cleaned_quickly` is 20 s per line, not 5.** One 100 000-character line takes 0.11 s here and about 1.4 s under the load above, so 5 s left a margin of only
+  3.4. The unbounded name prefix that the limit guards against (0.5.98) takes more than 100 s for the same line, so the test still catches it.
+- **Fixed (comment): `tests/_bootstrap.py`** said that the script opens `gogrepo.log` in the current folder when it is loaded. It does not (the handler is created with `delay=True`); importing reads `gogrepo_delta.cfg` from the
+  current folder and fixes the path of the log file there, which is why the tests change into a scratch folder first.
+- **Tests:** 5 new, in the new `tests/test_rig_progress_interval.py`: a scenario runs with the short wait, the script's value is back after the run (also when the run fails), a scenario can ask for its own wait, and a module
+  without the setting is still run. 7 mutations of the rig change were checked (no patch, the interval 1 s, 0 s and 0.5 s, the patch applied after the scenario's own patches, `create=True` removed, a wrong attribute name),
+  all caught.
+
+## 0.5.101 - 02.12.2026 - moving onto a taken name is a loop with a limit, not a recursion
+
+Finding I of the static review of 0.5.76. `move_with_increment_on_clash` (used to orphan files and folders: old images, cleaned and renamed game folders, files that `clean` and `import` set aside) called itself once for every
+taken numbered name. After about 1000 of them the move died with a `RecursionError`. That is a `RuntimeError`, not an `OSError`, so the callers that catch `OSError` (the image orphaning in `_download_item_images` and its
+helpers) did not catch it and the whole run stopped with a traceback, while the callers that catch `Exception` (the staged moves, the `clean` moves) did. Nothing was seen in a real run: it takes a thousand clashes in one folder.
+
+- **Fixed: a loop instead of a recursion.** The names are tried in the same order with the same rules (the plain name, then `setup(1).exe`, `setup(2).exe`, ...; `setup(1)-1.bin` for a multi-part set; an existing folder receives
+  the source inside it as before), with the same warning for each numbered name that is tried. The stack no longer grows, so the depth of the call does not decide how many names can be tried (before, it was about 950, a little
+  less in a deeper call).
+- **DIFFERENCE: when the first 1000 numbered names are taken, the move raises `FileExistsError`** ("[Errno 17] no free name found among 1000 numbered alternatives: '<name>'"), nothing is moved or changed and the source stays
+  where it was. It is an `OSError`, so every caller treats it like any other failed move (the image orphaning logs its warning and goes on; the `Exception` callers as before). The limit is the new `MAX_CLASH_COUNT`. Without
+  a limit the loop would never end where the recursion at least ended with an error.
+- **Not changed:** the `count` argument is kept (no caller passes it); a free name is used without a warning; the check-then-move is not atomic (another program could take the name in between), as before. Observed but
+  left alone: the branch `if os.path.isdir(dst)` for a numbered name cannot be reached (a numbered name is only tried when `dst` exists and is not a folder); it is kept so that the rules stay exactly as they were.
+- **Tests:** 8 new, in `tests/test_moves.py` (class `MoveClashLimitTests`): 1500 taken names and a free one after them (more than the recursion limit), every name taken (an `OSError`, `EEXIST`, the name, exactly 1000
+  warnings, nothing moved), the limit is 1000, the last name before the limit is used and the next is refused, a failed move changes nothing, the warnings, a start count, and a free name without a warning. Five fail on 0.5.100
+  (they need `MAX_CLASH_COUNT`); on the old function the same two situations were run by hand and both end in a `RecursionError`. 16 mutations of the new code were checked: 15 caught (one by memory cap, the loop without a
+  limit), one equivalent (`OSError(errno.EEXIST, ...)` is turned into a `FileExistsError` by Python itself).
 
 ## 0.5.100 - 01.12.2026 - the format number of a manifest is checked: a newer format stops the program instead of being misread
 
