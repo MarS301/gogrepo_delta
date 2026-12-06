@@ -48,12 +48,12 @@ class FreshProcessTests(test_config.ConfigTestCase):
                             "print('flush_summarised' in registered)\n"
                             "print(g.consoleHandler in g.rootLogger.handlers, g.loggingHandler in g.rootLogger.handlers)\n")
         self.assertEqual(self.lines(result), ['True', 'False', 'False False'])
-        self.assertEqual(result.stderr, '')
+        self.assertEqual(_bootstrap.without_old_python_warning(result.stderr), '')
 
     def test_nothing_is_logged_or_printed_while_importing_not_even_the_config_warnings(self):
         result = self.probe("print('problems', len(g.CONFIG_PROBLEMS))\n", UNKNOWN_SETTING)
         self.assertEqual(self.lines(result), ['problems 1'])               # the warning used to be printed here, before this line
-        self.assertEqual(result.stderr, '')                                # and with no handler attached Python would print it to stderr
+        self.assertEqual(_bootstrap.without_old_python_warning(result.stderr), '')                                # and with no handler attached Python would print it to stderr
 
     def test_start_logging_does_what_the_import_used_to_do(self):
         result = self.probe("g.start_logging()\n"
@@ -83,7 +83,7 @@ class FreshProcessTests(test_config.ConfigTestCase):
         started = self.probe("g.start_logging()\n" + note)
         self.assertIn('the summary: 1 item(s): item1', started.stdout)
         not_started = self.probe(note)
-        self.assertEqual((not_started.returncode, not_started.stdout, not_started.stderr), (0, '', ''))
+        self.assertEqual((not_started.returncode, not_started.stdout, _bootstrap.without_old_python_warning(not_started.stderr)), (0, '', ''))
 
     def test_a_real_run_prints_the_config_warning_once(self):
         self.write(UNKNOWN_SETTING)

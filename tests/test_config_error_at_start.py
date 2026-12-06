@@ -114,7 +114,7 @@ class ImportAndStartTests(test_config.ConfigTestCase):
         result = self.run_python(code, BAD_SETTING + '[languages]\nxx = Klingon\n')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip().splitlines()[-1], 'imported %s None {} True' % DEFAULTS['http_timeout'])
-        self.assertEqual(result.stderr, '')
+        self.assertEqual(_bootstrap.without_old_python_warning(result.stderr), '')
 
     def test_importing_a_file_that_cannot_be_read_does_not_exit(self):
         result = self.run_python("print('imported', 'cannot be read' in g.CONFIG_ERROR)", UNREADABLE)
@@ -140,15 +140,16 @@ class ImportAndStartTests(test_config.ConfigTestCase):
                 result = self.run_program('list')
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, '')
+                stderr = _bootstrap.without_old_python_warning(result.stderr)       # 3.8 and 3.9 print one warning line first
                 for word in [self.path] + words:
-                    self.assertIn(word, result.stderr)
-                self.assertNotIn('Traceback', result.stderr)
-                self.assertTrue(result.stderr.startswith('error: config file %s' % self.path), result.stderr)
-                self.assertTrue(result.stderr.endswith('\n') and not result.stderr.endswith('\n\n'), repr(result.stderr))      # as the import printed it
+                    self.assertIn(word, stderr)
+                self.assertNotIn('Traceback', stderr)
+                self.assertTrue(stderr.startswith('error: config file %s' % self.path), stderr)
+                self.assertTrue(stderr.endswith('\n') and not stderr.endswith('\n\n'), repr(stderr))      # as the import printed it
                 if '[languages]' not in text:                            # the text of a settings or read error is also what the loader reports
-                    self.assertEqual(result.stderr, 'error: %s\n' % g.load_config_for_import(self.path)[3])
+                    self.assertEqual(stderr, 'error: %s\n' % g.load_config_for_import(self.path)[3])
                 else:
-                    self.assertEqual(result.stderr.count('\n'), 1, result.stderr)
+                    self.assertEqual(stderr.count('\n'), 1, stderr)
                 self.assertTrue(self.only_the_config_file_is_left(), os.listdir(self.dir))   # no log, no manifest, no new config file
                 self.assertEqual(self.read(), text)
 

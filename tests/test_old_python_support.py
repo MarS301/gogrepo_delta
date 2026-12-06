@@ -126,6 +126,12 @@ class OlderPythonWarningTests(unittest.TestCase):
         self.assertEqual(text, _bootstrap.without_old_python_warning(mixed))
         self.assertEqual(b'', _bootstrap.without_old_python_warning(b''))
 
+    def test_text_is_handled_like_bytes(self):
+        text = 'Traceback (most recent call last):\nWarning: something else\n'
+        mixed = self.warning_of((3, 8, 1)).decode('utf-8') + text
+        self.assertEqual(text, _bootstrap.without_old_python_warning(mixed))
+        self.assertEqual('', _bootstrap.without_old_python_warning(''))
+
     def test_a_current_python_prints_no_warning(self):
         self.assertEqual(b'', self.warning_of((3, 10, 0)))
 

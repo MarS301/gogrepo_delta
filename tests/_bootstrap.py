@@ -91,7 +91,10 @@ if not hasattr(_unittest.TestCase, 'assertNoLogs'):
 
 
 def without_old_python_warning(stderr):
-    """stderr (bytes) of a run of the program without the one line that it prints on a Python older than 3.10 (README: best effort)."""
+    """stderr of a run of the program without the one line that it prints on a Python older than 3.10 (README: best effort).
+    Takes bytes or text (subprocess.run with or without text=True) and returns the same type."""
+    if isinstance(stderr, str):
+        return ''.join(line for line in stderr.splitlines(True) if not line.startswith('Warning: Python '))
     return b''.join(line for line in stderr.splitlines(True) if not line.startswith(b'Warning: Python '))
 
 
