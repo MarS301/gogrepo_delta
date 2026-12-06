@@ -28,13 +28,10 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
   (`_prepare_download_file`, `_download_worker`, `_finish_provisional_downloads`) and `cmd_import`. It is not a drop-in change: a move across drives is a copy and a delete (`os.replace` cannot do it), folders are
   moved as well as files, and a half-finished move is not atomic, so it needs a decision of its own. Nothing was seen in a real run.
 - **Importing the script has side effects** (listed in 0.5.102 as step 1 of finding J; the rest is not changed yet). `import gogrepo_delta` (1) reads `gogrepo_delta.cfg` from the current folder, or the file in
-  `GOGREPO_DELTA_CONFIG`, and a bad value ends the import with `sys.exit(1)`; (2) freezes the settings: `SETTING_VALUES` is filled from that file, 12 module constants and the two defaults of `_replace_file` are taken
-  from it when the module is loaded (the constants can be patched afterwards, the defaults cannot); (3) adds the languages of the `[languages]` section to `LANG_TABLE` and `VALID_LANG_TYPES` and warns about config
-  problems; (4) sets up logging: the console handler is bound to the `sys.stdout` of that moment, the log file path to the current folder (the file itself is opened only when the first line is written); (5) sets
-  `errors='backslashreplace'` on stdout and stderr and registers an exit hook (`flush_summarised`); (6) checks the Python version (it can exit); (7) tries optional imports (`html2text`, `blake3`, `PyQt5.QtDBus` on Linux, PyObjC on
+  `GOGREPO_DELTA_CONFIG`, and a bad value no longer ends the import (0.5.103: it is recorded and raised when the program starts); (2) freezes the settings: `SETTING_VALUES` is filled from that file, 12 module constants and the two defaults of `_replace_file` are taken
+  from it when the module is loaded (the constants can be patched afterwards, the defaults cannot); (3) adds the languages of the `[languages]` section to `LANG_TABLE` and `VALID_LANG_TYPES` (4) creates the log handlers (the console handler is attached, to the stdout of that moment, only when the program starts since 0.5.104; the path of the log file is fixed to the current folder, the file itself is opened when the first line is written); (5) was moved to `start_logging()` in 0.5.104 (`errors='backslashreplace'` on stdout and stderr, the warnings about the config file, the exit hook `flush_summarised`); (6) checks the Python version (it can exit); (7) tries optional imports (`html2text`, `blake3`, `PyQt5.QtDBus` on Linux, PyObjC on
   macOS, `ctypes.wintypes` on Windows). It starts no threads, installs no signal handlers and changes neither the environment nor the working folder. The tests work around it: every file loads through
-  `tests/_bootstrap.py` (scratch folder, stubs, config path, handlers removed afterwards), and about 23 tests start a Python process because the import cannot be redone in-process. Planned, in this order: J-1 a bad config no
-  longer ends the import (the error is raised at startup, with the same message and exit status); J-2 the logging set-up, the stdout change and the exit hook move into an explicit start step called by `main`; J-3 the config
+  `tests/_bootstrap.py` (scratch folder, stubs, config path, a NullHandler added afterwards), and about 23 tests start a Python process because the import cannot be redone in-process. Done: J-1 (0.5.103), J-2 (0.5.104). Planned: J-3 the config
   read and the frozen settings, the largest and riskiest part, only if the tests show a need.
 - A language group that contains only a patch counts as "has your language" for that system (edge case, not handled).
 - Reading the legacy manifest format is 3-4 times slower than it was with `eval` (0.7 s for a 1.2 MB file, 12 s for 23 MB); the JSON format, which is
@@ -42,6 +39,50 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
 - Saving the legacy manifest format still re-formats the whole manifest on every save (the cost grows with the library); it is not the default.
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
+
+## 0.5.104 - 02.12.2026 - importing the script no longer touches the console or the process: start_logging() does it when the program starts
+
+Step J-2 of finding J (importing the script has side effects, which hinder isolated tests; see the known issues). Before the change was made, each effect was switched off in turn on a copy and the whole suite run: without the
+stdout setting 2 tests failed, without the attached console handler 9, without the exit hook none (nothing tested it), and without the handler objects 732 in 53 files (so the objects stay).
+
+- **Changed: what the import did to the console and the process is done by the new `start_logging()`.** It reconfigures stdout and stderr (`errors='backslashreplace'`), binds the console handler to the stdout of that
+  moment (it was bound to the stdout of the import) and attaches it, logs the warnings about the config file, and registers the exit hook `flush_summarised`, in that order. Calling it twice is the same as calling it once.
+  The main block calls it right after the config check, before the wakelock, the creation of a missing config file and the parsing of the arguments; `main()` and `process_argv()` do not (the tests call them over and over,
+  and a start step there would attach the handler and register the hook again on every call).
+- **Unchanged for the user:** a real run does the same things in the same order and before anything else, `-h` and `--version` still print the config warnings, and the handler objects, formatters and secret filters are
+  still created when the module is loaded (the log file handler is attached by `process_argv` as before).
+- **DIFFERENCE for a program that imports the module and calls `main(process_argv(...))` itself** (nothing in this repository does): it gets no console logging, no stdout setting and no exit hook until it calls
+  `start_logging()`.
+- **Tests:** 13 new, in the new `tests/test_start_logging.py`. In fresh processes: importing leaves the stdout and stderr settings, the exit hook, the handlers and the config warnings alone and prints nothing, not even to stderr;
+  `start_logging()` does the four things; twice is once (the warning is not repeated); the handler writes to the stdout of the moment; the exit hook prints a pending summary after the start and not before; a real run
+  prints the config warning once. In the source: the order in the main block, and `main()`, `process_argv()` and `exit_if_config_error()` do not call it. In this process: what it does once, an already attached handler, the binding, a stream that
+  cannot be reconfigured. The exit hook had no test at all before. Four tests that imported the module and expected the import to set up the console were rewritten to start the program the way the main block does (the three
+  `ConsoleTests` in `test_unicode.py`, `test_an_unknown_setting_is_a_warning_in_the_output` in `test_config.py`); the five tests that run the real script pass unchanged, which shows that the start is wired in. In
+  `tests/_bootstrap.py` the removal of the console handler is gone (nothing is attached any more); the `NullHandler` stays. Against 0.5.103, 10 of the 13 new tests fail (the other three are guards). 24 mutations of the new code were checked: 22 caught; one is equivalent (reconfiguring stderr: Python always gives it
+  `errors='backslashreplace'`, whatever `PYTHONIOENCODING` says); one aimed at a guard that `Logger.addHandler` already provides, which was removed as redundant instead; and one of my first mutations was invalid (it
+  registered a different function) and was redone.
+
+## 0.5.103 - 02.12.2026 - a config file that cannot be used no longer ends the import: the program stops when it starts
+
+Step J-1 of finding J (importing the script has side effects, which hinder isolated tests; see the known issues). `import gogrepo_delta` read the config file and, if a setting or a language entry could not be used, wrote the
+error to stderr and called `sys.exit(1)` from inside the import: a test, a helper or any tool that imported the module was ended with it, and `-h` and `--version` failed too, although `process_argv` says they never depend on
+the config file.
+
+- **Changed: importing never exits.** The new `load_config_for_import()` returns `(parser, setting values, problems, error)`; the module is loaded with `USER_CONFIG_PARSER`, `SETTING_VALUES`, `CONFIG_PROBLEMS` and the new
+  `CONFIG_ERROR`. A bad `[settings]` value or a file that cannot be read gives the built-in defaults, no parser and the text of the error; a bad `[languages]` entry gives no extra language and the text of its error (a bad
+  setting leaves no parser, so the error of a setting still comes first, as before). Warnings about entries that were only ignored (an unknown setting) are logged during the import as before.
+- **Unchanged: the program stops, with the same message and exit status, before anything else is done.** The new `exit_if_config_error(argv)` writes `error: <message>` to stderr and exits with status 1. It is the first line
+  of the main block (before the wakelock, the creation of a missing config file and the parsing of the arguments, so nothing happens before it, as when the import ended the program) and the first line of `process_argv`
+  (for every other caller). The text of every message is unchanged.
+- **DIFFERENCE: `-h`, `--help`, `-v` and `--version` work with a bad config file.** They exited with status 1 and the config error, because the import ended before they were looked at. They now print the help or the version
+  with status 0 and do not touch the config file. Every other command is stopped as before.
+- **Tests:** 19 new, in the new `tests/test_config_error_at_start.py`: the loader (no file, a good file with a warning, a bad value, an unreadable file, a file that is not UTF-8, the file that is asked for and not the one of
+  the environment), the check (the message and status, help and version, no error, `process_argv` stops before the parser is built), and fresh processes for what only a real import shows (a bad setting, an unreadable file
+  and each of four bad language entries do not exit the import and leave the defaults; a good file leaves no error; the program stops with the exact message, empty stdout and nothing created for every kind of error; the
+  first error wins; help and version work; the order in the main block). `ConfigTestCase.run_program` starts the script as `__main__`. Two tests that imported the module and expected the import to exit were rewritten to
+  start the program (`test_a_bad_setting_stops_the_program_with_a_clear_message`, `test_a_language_that_cannot_be_used_stops_the_program_with_a_message`); they pass on both versions, the contract "the program stops with
+  a message" is unchanged. Against 0.5.102, 31 of the new checks fail or error. 20 mutations were checked, all caught; two of my first mutations were not valid (one moved the call to a place that is still before everything,
+  one changed nothing) and were redone, one real gap (the `path` argument of the loader was not told apart from the environment variable) is now tested, and a guard of my own that could never be false was removed.
 
 ## 0.5.102 - 02.12.2026 - tests: the download rig waits 10 ms instead of a second, and the comment on importing is correct
 

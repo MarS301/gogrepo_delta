@@ -49,8 +49,8 @@ if 'gogrepo_delta' not in sys.modules:
     sys.modules['gogrepo_delta'] = _mod
     _spec.loader.exec_module(_mod)
 
-# The script logs to the console while it runs; that is only noise between test results. Tests that check log
-# output (assertLogs, the download rig) attach their own handlers and are not affected.
+# The script attaches its console handler, reconfigures stdout and registers its exit hook only when the program starts (start_logging), which the tests
+# never do: no console noise between test results. Tests that check log output (assertLogs, the download rig) attach their own handlers.
 gogrepoc = sys.modules['gogrepo_delta']   # the name gogrepoc is kept in the tests as a short alias
 
 
@@ -91,7 +91,10 @@ if not hasattr(_unittest.TestCase, 'assertNoLogs'):
 
 
 def without_old_python_warning(stderr):
-    """stderr (bytes) of a run of the program without the one line that it prints on a Python older than 3.10 (README: best effort)."""
+    """stderr of a run of the program without the one line that it prints on a Python older than 3.10 (README: best effort).
+    Takes bytes or text (subprocess.run with or without text=True) and returns the same type."""
+    if isinstance(stderr, str):
+        return ''.join(line for line in stderr.splitlines(True) if not line.startswith('Warning: Python '))
     return b''.join(line for line in stderr.splitlines(True) if not line.startswith(b'Warning: Python '))
 
 
@@ -125,7 +128,6 @@ def has_cryptography():
 
 
 gogrepoc.RETRY_JITTER = 0   # the waits before a retry vary by up to 20 percent in the program; the tests expect exact waits (tests of the jitter set it themselves)
-gogrepoc.rootLogger.removeHandler(gogrepoc.consoleHandler)
 gogrepoc.rootLogger.addHandler(__import__('logging').NullHandler())   # no handler would make Python print warnings to stderr
 
 # No test may ever wait for someone to type an answer: the recovery questions are only asked on a terminal, and the tests

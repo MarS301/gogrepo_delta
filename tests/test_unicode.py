@@ -87,10 +87,12 @@ class LogFileTests(TempDirTests):
 
 
 class ConsoleTests(unittest.TestCase):
-    """Output that is redirected on Windows uses the legacy code page; run the script in a child process to see that."""
+    """Output that is redirected on Windows uses the legacy code page; run the script in a child process to see that. The child starts the program
+    the way the main block does (start_logging, 0.5.104): importing the module no longer sets up the console."""
     SNIPPET = ("import importlib.util, sys, types\n"
                "sys.modules.setdefault('html5lib', types.ModuleType('html5lib'))\n"
                "spec = importlib.util.spec_from_file_location('g', sys.argv[1]); g = importlib.util.module_from_spec(spec); sys.modules['g'] = g; spec.loader.exec_module(g)\n"
+               "g.start_logging()\n"
                "g.info('before')\ng.info('title: \\u4e2d\\u6587 \\u65e5\\u672c\\u8a9e \\u0412\\u0435\\u0434\\u044c\\u043c\\u0430\\u043a')\ng.info('after')\nprint('print: \\u5deb\\u5e083')\n")
 
     def run_child(self, encoding):

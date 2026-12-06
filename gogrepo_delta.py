@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.102'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.104'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -281,12 +281,20 @@ def load_settings(parser, path=None):
     return values, problems
 
 
-try:
-    USER_CONFIG_PARSER = read_user_config()        # kept: the [languages] section is read further down, where the file name check exists
-    SETTING_VALUES, CONFIG_PROBLEMS = load_settings(USER_CONFIG_PARSER)
-except ConfigError as _config_error:
-    sys.stderr.write('error: %s\n' % _config_error)
-    sys.exit(1)
+def load_config_for_import(path=None):
+    """(parser, setting values, problems, error): what the module is loaded with. A config file that cannot be used gives the built-in defaults and
+    the text of the error, and does not end the import (0.5.103): the error is raised when the program starts (exit_if_config_error), so that
+    importing the module, for a test or a helper, never exits, and `-h` and `--version` work with a bad config, as process_argv says they do."""
+    try:
+        parser = read_user_config(path)
+        values, problems = load_settings(parser, path)
+        return parser, values, problems, None
+    except ConfigError as e:
+        return None, dict((s[0], s[2]) for s in SETTINGS), [], str(e)
+
+
+# kept: the [languages] section is read further down, where the file name check exists
+USER_CONFIG_PARSER, SETTING_VALUES, CONFIG_PROBLEMS, CONFIG_ERROR = load_config_for_import()
 
 # lib mods
 # configure logging
@@ -347,23 +355,13 @@ class SecretFilter(logging.Filter):
             record.msg, record.args = 'log line withheld: it could not be checked for secrets (%s)' % type(e).__name__, ()
             record.exc_info = record.exc_text = record.stack_info = None
         return True
-# Refactoring (fix): when output goes to a file or pipe (a scheduled task, "> log.txt"), Windows uses its legacy code
-# page (e.g. cp1252), which cannot hold Chinese, Japanese, ... game titles. Every such log line then failed with a
-# "Logging error" traceback and was lost, and print() crashed the program. Characters the output encoding cannot
-# represent are now written as \uXXXX escapes instead; the log file (always UTF-8) keeps the real characters.
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        _stream.reconfigure(errors='backslashreplace')
-    except (AttributeError, ValueError, OSError):
-        pass   # no text stream that can be reconfigured (e.g. pythonw without a console, or replaced by a test runner)
-
+# Entry 0.5.104: the handlers are created here, but attached to the console (and the console set up) by start_logging() when the program starts.
 consoleHandler = logging.StreamHandler(sys.stdout)
 loggingHandler = logging.handlers.RotatingFileHandler('gogrepo.log', mode='a+', maxBytes = 1024*1024*LOG_MAX_MB , backupCount = LOG_BACKUPS,  encoding='utf-8', delay=True)
 loggingHandler.setFormatter(fileLogFormatter)
 consoleHandler.setFormatter(logFormatter)
 loggingHandler.addFilter(SecretFilter())
 consoleHandler.addFilter(SecretFilter())
-rootLogger.addHandler(consoleHandler)
 
 # logging aliases
 info = rootLogger.info
@@ -371,9 +369,6 @@ warn = rootLogger.warning
 debug = rootLogger.debug
 error = rootLogger.error
 log_exception = rootLogger.exception
-
-for _problem in CONFIG_PROBLEMS:
-    warn(_problem)
 
 # Repetitive, per-file conditions are logged at DEBUG as they happen and reported
 # once, combined, at the end of the run (see note_summarised / flush_summarised).
@@ -405,7 +400,31 @@ def flush_summarised():
             listing += ' ... and %d more' % (len(items) - len(shown))
         warn(entry['message'].format(count=len(items), items=listing))
 
-atexit.register(flush_summarised)  # safety net for early exits, Ctrl-C and other commands
+_logging_started = False
+
+def start_logging():
+    """What the program does for its output when it starts: the console handler is attached (bound to the stdout of the moment), stdout and stderr
+    write what their encoding cannot show as escapes, the warnings about the config file are logged, and the exit hook is registered.
+    The main block calls it right after the config check; main() and process_argv() do not (the tests call them over and over), and importing the
+    module does nothing of it (0.5.104). Calling it twice is the same as calling it once."""
+    global _logging_started
+    if _logging_started:
+        return
+    _logging_started = True
+    # Refactoring (fix): when output goes to a file or pipe (a scheduled task, "> log.txt"), Windows uses its legacy code
+    # page (e.g. cp1252), which cannot hold Chinese, Japanese, ... game titles. Every such log line then failed with a
+    # "Logging error" traceback and was lost, and print() crashed the program. Characters the output encoding cannot
+    # represent are now written as \uXXXX escapes instead; the log file (always UTF-8) keeps the real characters.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(errors='backslashreplace')
+        except (AttributeError, ValueError, OSError):
+            pass   # no text stream that can be reconfigured (e.g. pythonw without a console, or replaced by a test runner)
+    consoleHandler.setStream(sys.stdout)            # created when the module was loaded: write to the stdout of now
+    rootLogger.addHandler(consoleHandler)           # (logging ignores a handler that is attached already)
+    for _problem in CONFIG_PROBLEMS:
+        warn(_problem)
+    atexit.register(flush_summarised)  # safety net for early exits, Ctrl-C and other commands
 
 
 class RunReport(object):
@@ -4461,10 +4480,23 @@ def version_line():
     return '%s version %s (Python %s, %s)' % (__appname__, __version__, platform.python_version(), platform.platform())
 
 
+def _asks_for_help_or_version(argv):
+    return any(a in ('-h', '--help', '-v', '--version') for a in argv[1:])
+
+
+def exit_if_config_error(argv):
+    """Stops the program (exit status 1, the message on stderr) if the config file could not be used when the module was loaded. Help and version never
+    depend on the config file. Called first thing when the program starts, before anything else is done (0.5.103: it used to happen while importing)."""
+    if CONFIG_ERROR is not None and not _asks_for_help_or_version(argv):
+        sys.stderr.write('error: %s\n' % CONFIG_ERROR)
+        raise SystemExit(1)
+
+
 def process_argv(argv):
+    exit_if_config_error(argv)
     p1, sp1 = build_parser()
     config_notes, config_problems = [], []
-    if not any(a in ('-h', '--help', '-v', '--version') for a in argv[1:]):     # help and version never depend on the config file
+    if not _asks_for_help_or_version(argv):     # help and version never depend on the config file
         try:
             config = read_user_config()
             if config is not None and config.sections():
@@ -6165,8 +6197,8 @@ def load_extra_languages(parser, existing, path=None):
 try:
     EXTRA_LANGUAGES = load_extra_languages(USER_CONFIG_PARSER, LANG_TABLE)
 except ConfigError as _config_error:
-    sys.stderr.write('error: %s\n' % _config_error)
-    sys.exit(1)
+    EXTRA_LANGUAGES = {}                                # as for a bad setting: no exit here, the program stops when it starts (exit_if_config_error)
+    CONFIG_ERROR = str(_config_error)                   # (a bad setting leaves no parser, so this cannot overwrite the error of a setting)
 LANG_TABLE.update(EXTRA_LANGUAGES)
 VALID_LANG_TYPES.extend(code for code in EXTRA_LANGUAGES)       # the same list object: whoever holds it sees the new codes
 
@@ -9171,6 +9203,8 @@ class GnomeSessionInhibitor(DBusSessionInhibitor):
 
 
 if __name__ == "__main__":
+    exit_if_config_error(sys.argv)          # before the wakelock, the config file check and everything else: as when the import ended the program
+    start_logging()                         # the console handler, the stdout setting, the config warnings and the exit hook: what the import used to do
     exit_status = 0
     wakelock = None             # not made yet: if Wakelock() itself fails, the finally below must not fail as well and hide the real error
     try:
