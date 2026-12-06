@@ -207,7 +207,8 @@ class ConfigFileTests(test_config.ConfigTestCase):
         for text, words in (('[languages]\nde = Deutsch2\n', "'de' is a built-in code"), ('[languages]\nxx = Deutsch\n', "has the code 'de' already"),
                             ('[languages]\n1x = Klingon\n', '1 to 16 lower-case letters'), ('[languages]\nxx = Klin:gon\n', 'folder name')):
             with self.subTest(text=text):
-                result = self.run_python("print('started')", text)
+                self.write(text)
+                result = self.run_program('list')                 # 0.5.103: the program stops when it starts; importing the module no longer exits
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, '')
                 for word in (self.path, '[languages]', words):

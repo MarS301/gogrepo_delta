@@ -51,6 +51,11 @@ class ConfigTestCase(unittest.TestCase):
         with open(path or self.path, encoding='utf-8') as reader:
             return reader.read()
 
+    def run_program(self, *args):
+        """The script itself, started the way a user starts it (as __main__), in the folder of the config file. Importing does nothing of what it does."""
+        return subprocess.run([sys.executable, '-c', RUNNER, SCRIPT] + list(args), capture_output=True, text=True, timeout=120,
+                              env=dict(os.environ, PYTHONIOENCODING='utf-8', **{ENV: self.path}), cwd=self.dir, stdin=subprocess.DEVNULL)
+
     def parse(self, *argv):
         return g.process_argv(['gogrepo_delta.py'] + list(argv) + ['-nolog'])
 
@@ -277,14 +282,16 @@ class SettingsReachTheProgramTests(ConfigTestCase):
         self.assertFalse(os.path.exists(self.path), 'importing must not create the file; only running the script does')
 
     def test_a_bad_setting_stops_the_program_with_a_clear_message(self):
-        result = self.run_python('print("started")', '[settings]\nhttp_timeout = soon\n')
+        """0.5.103: the program stops when it starts, not when the module is imported (see test_config_error_at_start.py)."""
+        self.write('[settings]\nhttp_timeout = soon\n')
+        result = self.run_program('list')
         self.assertEqual(result.returncode, 1)
-        self.assertNotIn('started', result.stdout)
+        self.assertEqual(result.stdout, '')
         self.assertIn('http_timeout = soon', result.stderr)
         self.assertNotIn('Traceback', result.stderr)
 
     def test_an_unknown_setting_is_a_warning_in_the_output(self):
-        result = self.run_python('print("started")', '[settings]\nhttp_timeuot = 5\n')
+        result = self.run_python('g.start_logging()\nprint("started")', '[settings]\nhttp_timeuot = 5\n')     # 0.5.104: the warning is logged when the program starts
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("no setting 'http_timeuot'", result.stdout)
 
