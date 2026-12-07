@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.104'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.106'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -24,7 +24,6 @@ __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by ka
 # =============================================================================================
 
 
-# imports
 import unicodedata
 import ast
 import tempfile
@@ -56,7 +55,6 @@ import requests
 import re
 import configparser
 import textwrap
-#import OpenSSL
 import platform
 import locale
 import warnings
@@ -68,7 +66,6 @@ from fnmatch import fnmatch
 import email.utils
 import psutil
 import glob
-import tempfile
 import errno
 minPy3 = [3,10]          # recommended: the version the tests run on
 specialPy3=[3,8]         # oldest version that can still start the program (the last one for Windows 7)
@@ -564,7 +561,6 @@ LANG_TABLE = {'en': 'English',   # English
               'jp': '\u65e5\u672c\u8a9e',      # Japanese
               'ko': '\ud55c\uad6d\uc5b4',      # Korean
               'fr': 'fran\xe7ais',             # French
-              #'cn': '\u4e2d\u6587',            # Chinese
               'cz': '\u010desk\xfd',           # Czech
               'hu': 'magyar',                  # Hungarian
               'pt': 'portugu\xeas',            # Portuguese
@@ -1302,8 +1298,6 @@ def parse_manifest_text(ad, filepath, save_repair=True):
 
     compiledregexclose = re.compile(r"'changelog':.*?(?:'downloads':|'changelog_end':)|'Report-To':.*?'Server':|'report-to':.*?'server':|(})",re.DOTALL)
     compiledregexopen =  re.compile(r"'changelog':.*?(?:'downloads':|'changelog_end':)|'Report-To':.*?'Server':|'report-to':.*?'server':|({)",re.DOTALL)
-    #compiledregexmungeopen = re.compile(r"((?:AttrDict\(**)+{")
-    #compiledregexmungeclose = re.compile(r"}\)+")
     compiledregexmunge = re.compile(r"((?:AttrDict\(\*\*)+{)(.*?)(}\)+)")
 
     def myreplacementopen(m):
@@ -1503,7 +1497,6 @@ def load_manifest(filepath=MANIFEST_FILENAME, require_existing=False):
 
 def save_manifest(items,filepath=MANIFEST_FILENAME,update_md5_xml=False,delete_md5_xml=False):
     if update_md5_xml:
-        #existing_md5s = []
         all_items_by_title = {}
         # make convenient dict with title/dirname as key
         for item in items:
@@ -1657,10 +1650,8 @@ def save_manifest(items,filepath=MANIFEST_FILENAME,update_md5_xml=False,delete_m
                         pass
                 if (download.name is not None and _md5_xml_name_ok(download.name)):
                     ffname = os.path.join(ffdir,download.name + ".xml")
-                    #rffname = os.path.join(".",ffname)
                     try:
                         text = download.gog_data.md5_xml.text
-                        #existing_md5s.append(ffname)
                         if (update_md5_xml):
                             with ConditionalWriter(ffname) as fd_xml:
                                 fd_xml.write(text)
@@ -1683,10 +1674,8 @@ def save_manifest(items,filepath=MANIFEST_FILENAME,update_md5_xml=False,delete_m
                         pass
                 if (extra.name is not None and _md5_xml_name_ok(extra.name)):
                     ffname = os.path.join(ffdir,extra.name + ".xml")
-                    #rffname = os.path.join(".",ffname)
                     try:
                         text = extra.gog_data.md5_xml.text
-                        #existing_md5s.append(ffname)
                         if (update_md5_xml):
                             with ConditionalWriter(ffname) as fd_xml:
                                 fd_xml.write(text)
@@ -2093,7 +2082,7 @@ def test_zipfile(filename):
         with zipfile.ZipFile(filename, 'r') as f:
             if f.testzip() is None:
                 return True
-    except (badZipException,zlib.error) as e:
+    except (badZipException,zlib.error):
         return False
     return False
 
@@ -2471,15 +2460,15 @@ def handle_game_updates(olditem, newitem,strict, update_downloads_strict, update
         olditem.galaxyDownloads = []
 
     try:
-        a = olditem.sharedDownloads
+        _ = olditem.sharedDownloads
     except AttributeError:
         olditem.sharedDownloads = []
     try:
-        a = olditem.folder_name
+        _ = olditem.folder_name
     except AttributeError:
         olditem.folder_name = olditem.title
     try:
-        a = newitem.folder_name
+        _ = newitem.folder_name
     except AttributeError:
         newitem.folder_name = newitem.title
 
@@ -2604,7 +2593,6 @@ def handle_game_updates(olditem, newitem,strict, update_downloads_strict, update
                     if strict:
                         candidate.blake3 = None    # entry 38
                         try:
-                            #candidate.force_change = True
                             candidate.prev_verified = False
                         except AttributeError:
                             pass
@@ -2748,14 +2736,14 @@ def fetch_chunk_tree(response, session, api_downlink=None):
                 log_exception('')
             debug("End exception report.")
             return None
-        except requests.exceptions.ConnectionError as e:
+        except requests.exceptions.ConnectionError:
             warn("unexpected connection error fetching md5 data for {}".format(chunk_url) + " This error may be temporary. Please retry in 24 hours.")
             debug("The handled exception was:")
             if rootLogger.isEnabledFor(logging.DEBUG):
                 log_exception('')
             debug("End exception report.")
             return None
-        except requests.exceptions.ContentDecodingError as e:
+        except requests.exceptions.ContentDecodingError:
             warn("unexpected content decoding error fetching md5 data for {}".format(chunk_url) + " This error may be temporary. Please retry in 24 hours.")
             debug("The handled exception was:")
             if rootLogger.isEnabledFor(logging.DEBUG):
@@ -2766,12 +2754,7 @@ def fetch_chunk_tree(response, session, api_downlink=None):
 
 def fetch_file_info(d, fetch_md5,save_md5_xml,updateSession,product_api_context=None,diagnostic=False):
    # fetch file name/size
-    #try:
     response= request_head(updateSession,d.href)
-    #except ContentDecodingError as e:
-        #info('decoding failed because getting 0 bytes')
-        #response = e.response
-
 
     d.gog_data.headers = AttrDict()
     d.gog_data.original_headers = AttrDict()
@@ -2798,7 +2781,6 @@ def fetch_file_info(d, fetch_md5,save_md5_xml,updateSession,product_api_context=
             skip_md5_file_ext = []
         if file_ext not in skip_md5_file_ext:
             try:
-                #warn(response.url)
                 api_downlink = d.gog_data.get('api_downlink')
                 query = parse_qs(urlparse(response.url).query)
                 uses_signed_prefix = all(key in query for key in ('wsSecret', 'wsTime', 'prefix'))
@@ -2835,7 +2817,7 @@ def fetch_file_info(d, fetch_md5,save_md5_xml,updateSession,product_api_context=
                                 api_downlink = "https://api.gog.com/products/"+product_id+"/downlink/patch/" + type
                             else:
                                 try:
-                                    bonusID = int(type)
+                                    int(type)
                                     api_downlink = "https://api.gog.com/products/"+product_id+"/downlink/product_bonus/" + type
                                 except ValueError:
                                     pass
@@ -2859,15 +2841,7 @@ def fetch_file_info(d, fetch_md5,save_md5_xml,updateSession,product_api_context=
                         d.gog_data.md5_xml[key] = shelf_etree.attrib.get(key)
                     if (save_md5_xml):
                         d.gog_data.md5_xml.text = md5_response.text
-                    #d.gog_data.md5_xml.chunks = AttrDict()
-                    #Too large need a better way to handle this
-                    #for child in shelf_etree:
-                        #d.gog_data.md5_xml.chunks[child.attrib['id']] = AttrDict()
-                        #d.gog_data.md5_xml.chunks[child.attrib['id']].tag = child.tag
-                        #for key in child.attrib.keys():
-                        #    d.gog_data.md5_xml.chunks[child.attrib['id']][key] = child.attrib.get(key)
-                        #if len(child) != 0:
-                        #    warn('Unexpected MD5 Chunk Structure, please report to the maintainer')
+                    # The chunks of the MD5 file are not kept in the manifest: they are too large, a better way to handle them is needed.
                     d.md5 = shelf_etree.attrib['md5']
                     d.raw_updated = shelf_etree.attrib['timestamp']
                     d.updated = datetime.datetime.fromisoformat(d.raw_updated).replace(tzinfo=datetime.timezone.utc).isoformat() #Standardize #Only valid after 3.7 or maybe 3.11 ? #Assumes that timezone is UTC (might actually be GMT +2 (Poland) but even if so UTC is a far more consistent approximation than local time for most of the world)
@@ -2882,19 +2856,19 @@ def fetch_file_info(d, fetch_md5,save_md5_xml,updateSession,product_api_context=
                 if rootLogger.isEnabledFor(logging.DEBUG):
                     log_exception('')
                 debug("End exception report.")
-            except xml.etree.ElementTree.ParseError as e:
+            except xml.etree.ElementTree.ParseError:
                 warn('xml parsing error occurred trying to get md5 data for {}'.format(d.name))
                 debug("The handled exception was:")
                 if rootLogger.isEnabledFor(logging.DEBUG):
                     log_exception('')
                 debug("End exception report.")
-            except requests.exceptions.ConnectionError as e:
+            except requests.exceptions.ConnectionError:
                 warn("unexpected connection error fetching md5 data for {}".format(d.name) + " This error may be temporary. Please retry in 24 hours.")
                 debug("The handled exception was:")
                 if rootLogger.isEnabledFor(logging.DEBUG):
                     log_exception('')
                 debug("End exception report.")
-            except requests.exceptions.ContentDecodingError as e:
+            except requests.exceptions.ContentDecodingError:
                 warn("unexpected content decoding error fetching md5 data for {}".format(d.name) + " This error may be temporary. Please retry in 24 hours.")
                 debug("The handled exception was:")
                 if rootLogger.isEnabledFor(logging.DEBUG):
@@ -2984,10 +2958,6 @@ def filter_downloads(out_list, downloads_list, lang_list, os_list,save_md5_xml,u
                                     unreleased = True
                                 else: #Available
                                     try:
-                                        #head_response = request_head(updateSession,d.href)
-                                        #with open('head_test_headers.txt', mode='w', encoding='utf-8') as w:
-                                        #    w.write(str(head_response.headers))
-                                        #shelf_head.etree = xml.etree.ElementTree.fromstring(head_response.content)
                                         fetch_file_info(d, True,save_md5_xml,updateSession,product_api_context,diagnostic)
                                         file_info_success = True
                                     except requests.HTTPError as e:
@@ -3081,9 +3051,6 @@ def filter_extras(out_list, extras_list,save_md5_xml,updateSession,product_api_c
                     unreleased = True
                 else:
                     try:
-                        #head_response = request_head(updateSession,d.href)
-                        #with open('head_test_headers.txt', mode='w', encoding='utf-8') as w:
-                        #    w.write(str(head_response.headers))
                         fetch_file_info(d, True,save_md5_xml,updateSession,product_api_context,diagnostic)
                         file_info_success = True
                     except requests.HTTPError as e:
@@ -3239,7 +3206,7 @@ def deDuplicateName(potentialItem,clashDict,strictDupe):
                 prevItemsCount += len(existingDict[key])
             md5list = existingDict[potentialItem.size]
             try:
-                idx = md5list.index(potentialItem.md5)
+                md5list.index(potentialItem.md5)
             except ValueError:
                 #Do this early, so we can abort early if need to rely on size match.
                 existingDict[potentialItem.size].append(potentialItem.md5) #Mark as resolved
@@ -3267,7 +3234,7 @@ def numbered_name(root, ext, count):
     #bin file, adjust name to account for gogs weird extension method
     setDelimiter = root.rfind("-")
     try:
-        setPart = int(root[setDelimiter+1:])
+        int(root[setDelimiter+1:])
     except ValueError:
         #This indicators a false positive. The "-" found was part of the file name not a set delimiter.
         setDelimiter = -1
@@ -3934,10 +3901,7 @@ def build_parser():
     g3 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
     g3.add_argument('-skiplang', action='store', help='skip importing game files for language(s)', nargs='*', default=[])
     g3.add_argument('-lang', action='store', help="import game files only for language(s) (default: the language of your system, en if unknown)", nargs='*', default=[])
-    #Code path available but commented out and hardcoded as false due to lack of MD5s on extras.
-    #g4 = g1.add_mutually_exclusive_group()
-    #g4.add_argument('-skipextras', action='store_true', help='skip downloading of any GOG extra files')
-    #g4.add_argument('-skipgames', action='store_true', help='skip downloading of any GOG game files (deprecated, use -skipgalaxy -skipstandalone -skipshared instead)')
+    # The options -skipextras and -skipgames are not offered by this command: the code path exists, but it is hardcoded as false, because extras have no MD5s.
     add_common_flags(g1)
     g1.add_argument('-skipgalaxy', action='store_true', help='skip downloading Galaxy installers')
     g1.add_argument('-skipstandalone', action='store_true', help='skip downloading standlone installers')
@@ -4155,7 +4119,7 @@ def _explicit_dests(argv, build):
     return vars(probe.parse_args(argv[1:]))
 
 
-def apply_config_flags(parser, commands, config, argv, path=None, build=None):
+def apply_config_flags(commands, config, argv, path=None, build=None):
     """Makes the entries of the config file the defaults of the flags of the command being run. A flag typed on the command
     line always wins over the config file; so does a mutually exclusive partner of such a flag (config 'os' is dropped when
     -skipos is typed). Returns (notes, problems): what was set, and messages about entries that were ignored.
@@ -4500,7 +4464,7 @@ def process_argv(argv):
         try:
             config = read_user_config()
             if config is not None and config.sections():
-                config_notes, config_problems = apply_config_flags(p1, sp1, config, argv)
+                config_notes, config_problems = apply_config_flags(sp1, config, argv)
         except ConfigError as e:
             error('error: %s', e)
             raise SystemExit(1)
@@ -4761,7 +4725,7 @@ def cmd_login(user, passwd, browser=False):
         return False
     return _save_login_token(loginSession, login_code)
 
-def makeGitHubSession(authenticatedSession=False):
+def makeGitHubSession():
     gitSession = requests.Session()
     gitSession.headers={'User-Agent':USER_AGENT,'Accept':'application/vnd.github.v3+json'}
     return gitSession
@@ -5313,6 +5277,7 @@ def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,
                 break                           # every game that was asked for with -ids has been found: no movie is wanted
             what = 'movie' if media_type == GOG_MEDIA_TYPE_MOVIE else 'game'
             i, done, pages_complete = 0, False, False
+            json_data = None                    # the page that was read last: the progress line of page 2 and later gives its page count
             while not done:
                 i += 1  # starts at page 1
                 if i == 1:
@@ -5320,8 +5285,6 @@ def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,
                 else:
                     info('fetching %s product data (page %d / %d)...' % (what, i, json_data['totalPages']))
                 data_response = request(updateSession,api_url,args={'mediaType': media_type,'sortBy': 'title','page': str(i)})
-    #            with open("text.html","w+",encoding='utf-8') as f:
-    #                f.write(data_response.text)
                 try:
                     json_data = data_response.json()
                 except ValueError:
@@ -5344,7 +5307,6 @@ def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,
 
                     item.genre = item_json_data['category']
                     item.image_url = item_json_data['image']
-                    #item.image_urls[item.long_title] = item_json_data['image']
                     item.store_url = item_json_data['url']
                     item.media_type = media_type
                     item.rating = item_json_data['rating']
@@ -5817,7 +5779,6 @@ def cmd_import(src_dir, dest_dir,os_list,lang_list,skipextras,skipids,ids,skipga
 
     info("collecting md5 data out of the manifest")
     size_info = {} #holds dicts of entries with size as key
-    #md5_info = {}  # holds tuples of (title, filename) with md5 as key
 
     valid_langs = []
     for lang in lang_list:
@@ -5830,7 +5791,7 @@ def cmd_import(src_dir, dest_dir,os_list,lang_list,skipextras,skipids,ids,skipga
             game.galaxyDownloads = []
 
         try:
-            a = game.sharedDownloads
+            _ = game.sharedDownloads
         except AttributeError:
             game.sharedDownloads = []
 
@@ -6699,7 +6660,7 @@ def _download_item_images(session, item, item_homedir, item_orphandir, backgroun
             warn('Could not download cover image (%s)', _error_text(e))
 
 
-def _queue_item_downloads(job, item, game_items, item_homedir, item_downloaddir, item_provisionaldir, skipfiles, all_items):
+def _queue_item_downloads(job, game_items, item_homedir, item_downloaddir, item_provisionaldir, skipfiles, all_items):
     """Check the files of one game on disk and put the ones that need (re-)downloading into job.work_dict.
     Files left in the provisional folder by an interrupted run go into job.provisional_dict instead."""
     # Populate queue with all files to be downloaded
@@ -6804,7 +6765,7 @@ def _process_download_item(job, item, savedir, downloadingdir, provisionaldir, o
         _write_serial_file(item, item_homedir)
         _download_item_images(job.session, item, item_homedir, item_orphandir, backgrounds, covers, clean_old_images)
 
-    _queue_item_downloads(job, item, filtered_downloads + filtered_galaxyDownloads + filtered_sharedDownloads + filtered_extras,
+    _queue_item_downloads(job, filtered_downloads + filtered_galaxyDownloads + filtered_sharedDownloads + filtered_extras,
                           item_homedir, item_downloaddir, item_provisionaldir, skipfiles, all_items)
 
 
@@ -6855,7 +6816,6 @@ class _StallWatchdog(object):
 def _download_ioloop(job, tid, path, response, out):
     """Copy the body of a ranged response into the open file `out`; returns the number of bytes written."""
     # Refactoring: was the closure 'ioloop' inside cmd_download.
-    #info("Entering I/O Loop - " + path)
     sz, t0 = True, time.time()
     dlsz = 0
     watchdog = _StallWatchdog(response, HTTP_TIMEOUT)
@@ -6872,16 +6832,15 @@ def _download_ioloop(job, tid, path, response, out):
                     job.transferred[path] = job.transferred.get(path, 0) + sz
                     job.rates.setdefault(path, []).append((tid, (sz, dt)))
             watchdog.resume()
-    except (requests.exceptions.ConnectionError,requests.packages.urllib3.exceptions.ProtocolError) as e:
+    except (requests.exceptions.ConnectionError,requests.packages.urllib3.exceptions.ProtocolError):
         error("server response issue while downloading content for %s" % (path))
-    except (requests.exceptions.ChunkedEncodingError) as e:
+    except (requests.exceptions.ChunkedEncodingError):
         error("Encoding Error In Chunk for %s" %  (path))
     finally:
         watchdog.stop()
         close = getattr(response, 'close', None)
         if close is not None:
             close()
-    #info("Exiting I/O Loop - " + path)
     return dlsz
 
 
@@ -7037,12 +6996,12 @@ def _download_with_chunk_verification(job, tid, href, path, downloading_path, sz
                                                 error("failed to download %s, byte_range=%s" % (os.path.basename(path), str(se)))
                                                 succeed = succeed and False;
                                         retries = retries -1
-                                except requests.HTTPError as e:
+                                except requests.HTTPError:
                                     with job.lock:
                                         error("failed to download %s, byte_range=%s" % (os.path.basename(path), str(se)))
                                         succeed = succeed and False
                                         retries = -1
-                                except Exception as e:
+                                except Exception:
                                      with job.lock:
                                         warn("The unhandled exception was:")
                                         log_exception('')
@@ -7092,11 +7051,11 @@ def _download_without_chunk_verification(job, tid, href, path, downloading_path,
                             retries -= 1
                         if retries >= 0:
                             time.sleep(wait)
-            except requests.HTTPError as e:
+            except requests.HTTPError:
                 error("failed to download %s, byte_range=%s" % (os.path.basename(path), str(se)))
                 succeed = False
                 retries = -1
-            except Exception as e:
+            except Exception:
                  with job.lock:
                     warn("The unhandled exception was:")
                     log_exception('')
@@ -7188,8 +7147,6 @@ def _download_worker(job):
                 job.failed.add(path)
                 run_report.fail(_display_name(path), "unexpected error (%s), see the messages above" % type(e).__name__)
                 raise
-        #debug
-        #info("thread completed")
         job.work.task_done()
 
 
@@ -7791,7 +7748,7 @@ def cmd_backup(src_dir, dest_dir,skipextras,os_list,lang_list,ids,skipids,skipga
             game.galaxyDownloads = []
 
         try:
-            a = game.sharedDownloads
+            _ = game.sharedDownloads
         except AttributeError:
             game.sharedDownloads = []
 
@@ -7900,8 +7857,6 @@ def cmd_verify(gamedir, skipextras, skipids,  check_md5, check_filesize, check_z
 
     items = load_manifest(require_existing=True)
 
-    save_manifest_needed = False;
-
     for item in items:
         try:
             _ = item.folder_name
@@ -7950,7 +7905,7 @@ def cmd_verify(gamedir, skipextras, skipids,  check_md5, check_filesize, check_z
             game_changed = True;
 
         try:
-            a = game.sharedDownloads
+            _ = game.sharedDownloads
         except AttributeError:
             game.sharedDownloads = []
             game_changed = True;
@@ -8124,7 +8079,7 @@ def cmd_verify(gamedir, skipextras, skipids,  check_md5, check_filesize, check_z
                                                     buf = z.read(blocksize)
 
                                         zipfile.ZipFile(tmpfullzip).testzip()
-                                except (badZipException,zlib.error) as e:
+                                except (badZipException,zlib.error):
                                     zipSplitArchiveFailCache = zipSplitArchiveFailCache + multiZipNames
                                     warn('zip test failed for %s' % itm_dirpath)
                                     run_report.fail(itm_dirpath, 'zip test failed')
@@ -8891,7 +8846,8 @@ def fetch_latest_release():
     return {'version': version, 'tag': printable_text(release['tag_name'], 40), 'title': printable_text(release.get('name') or '', 80), 'url': url}
 
 
-def cmd_selfupdate(check=True):
+# check is not read: the command only checks, with or without the option -check. The parameter stays so that the option and its callers keep working.
+def cmd_selfupdate(check=True):  # noqa: ARG001
     """Says whether a newer release exists. Downloads and installs nothing, on purpose: a program that holds a GOG login must not
     replace itself from the internet without a way to check what it gets (signed releases are a later step, see the changelog)."""
     current = parse_release_version(__version__)
@@ -9074,22 +9030,9 @@ class Wakelock:
 
 
     def _get_inhibitor(self):
-        #try:
-        #    return GnomeSessionInhibitor()
-        #except Exception as e:
-        #    debug("Could not initialise the gnomesession inhibitor: %s" % e)
-
-        #try:
-        #    return DBusSessionInhibitor('org.gnome.PowerManager',"/org/gnome/PowerManager",'org.gnome.PowerManager')
-        #except Exception as e:
-        #    debug("Could not initialise the gnome power manager inhibitor: %s" % e)
-
-
-        #try:
-        #    return DBusSessionInhibitor('.org.freedesktop.PowerManagement','/org/freedesktop/PowerManagement/Inhibit','org.freedesktop.PowerManagement.Inhibit')
-        #except Exception as e:
-        #    debug("Could not initialise the freedesktop power management inhibitor: %s" % e)
-
+        # Not used any more: the inhibitors of the session bus that were tried here first (GnomeSessionInhibitor; DBusSessionInhibitor for the Gnome power
+        # manager, org.gnome.PowerManager, and for the freedesktop power management, org.freedesktop.PowerManagement; the old call had a dot in front of that
+        # name). The classes are still defined below. Only the systemd inhibitor is tried now.
 
         try:
             return DBusSystemInhibitor('org.freedesktop.login1','/org/freedesktop/login1','org.freedesktop.login1.Manager')

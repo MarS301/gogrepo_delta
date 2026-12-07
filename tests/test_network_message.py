@@ -1,6 +1,5 @@
 """Entry 71: a network problem (no connection, no answer, a cut-off answer, GOG busy) that ends a run gets one short, friendly line
 and a hint, not a page of traceback; the traceback stays for -debug and for every other error."""
-import logging
 import types
 import unittest
 
@@ -98,7 +97,6 @@ class MainBlockTests(unittest.TestCase):
         with open(g.__file__, encoding='utf-8') as r:
             source = r.read()
         block = source[source.index('if __name__ == "__main__":'):].replace('__name__ == "__main__"', 'True', 1)
-        calls = []
         wake = types.SimpleNamespace(take_wakelock=lambda: None, release_wakelock=lambda: None)
 
         def failing_main(argv):

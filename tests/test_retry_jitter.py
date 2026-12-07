@@ -1,10 +1,7 @@
 """Entry 72: every wait before a retry varies at random by up to 20 percent (5 s becomes anything from 4 to 6 s), so that threads that failed
 together do not all try again together. A Retry-After of the server is never shortened."""
-import types
 import unittest
 from unittest import mock
-
-import requests
 
 import _bootstrap  # noqa: F401
 import gogrepo_delta as g

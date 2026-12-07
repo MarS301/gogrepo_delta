@@ -1,0 +1,2 @@
+# The linter of the CI job `lint` (rules: pyproject.toml). Run it with: python -m pip install -r requirements-lint.txt, then python -m ruff check
+ruff

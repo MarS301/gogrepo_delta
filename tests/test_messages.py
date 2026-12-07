@@ -1,6 +1,5 @@
 """Entry 0.5.67: the download messages name games and movies, the progress lines say what their numbers are, two typos of the error messages
 are gone, and the dead code that was not worth reviving stays removed."""
-import contextlib
 import os
 import threading
 import unittest

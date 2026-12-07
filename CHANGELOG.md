@@ -40,6 +40,42 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
 
+## 0.5.106 - 07.12.2026 - the commented-out code is gone, and ruff checks for it and for unused arguments
+
+Second step of the code-health list. `ruff check --select ERA001,ARG` reported 51 findings in `gogrepo_delta.py` (47 of commented-out code, 4 of unused function arguments), none of commented-out code in the tests. None is a change of behaviour.
+
+- **Removed (script): the commented-out code (47 findings).** Debug leftovers (`info("Entering I/O Loop")`, `info("thread completed")`, the `head_response` experiments, `warn(response.url)`), the old parsing of the chunks of the MD5 file, two regular expressions
+  that nothing used, `#import OpenSSL`, a few unused assignments, and a stale `'cn'` line in `LANG_TABLE` (the live `cn` entry, Chinese (Simplified), is further down). Git keeps all of it.
+- **Kept as text, not as code: three places that say something.** The chunks of the MD5 file are not kept in the manifest (too large), `-skipextras` and `-skipgames` are not offered by `import` (the code path exists but is hardcoded off, because extras have
+  no MD5s), and `Wakelock._get_inhibitor` no longer tries the Gnome and freedesktop inhibitors of the session bus: a sentence now names them and their bus names. `GnomeSessionInhibitor` is therefore referenced nowhere; it was not removed, because it is
+  reference material for a sleep inhibitor without PyQt5 (an idea of the code-health list) and removing it is a decision of its own.
+- **Changed (script): three unused arguments are gone, one stays.** `apply_config_flags(parser, ...)` has no `parser` (its one caller, `process_argv`, is changed), `makeGitHubSession(authenticatedSession=False)` has no argument (nobody passed one), and
+  `_queue_item_downloads(job, item, ...)` has no `item` (the function never read it; its caller and the two tests that call it directly, in `test_file_name_safety.py` and `test_portable_paths.py`, are changed). `cmd_selfupdate(check=True)` keeps `check`
+  with `# noqa: ARG001`: it belongs to the option `-check`, and the command only checks with or without it, so the option stays for the command lines that use it.
+- **Corrected (the rule list of 0.5.105):** 0.5.105 wrote the rules of `pyproject.toml` as ruff's default, E4, E7, E9 and F. That was wrong: the first run, without a config file, reported only F findings, and with E4 and E7 in the file `ruff check` reports
+  354 more (191 E702 and 73 E701, statements on one line; 29 E741, names such as `l`; 17 E711, `== None`; 15 E703, a semicolon at the end of a line; 9 E401, imports on one line; 8 E712, `== True`; 6 E402, imports after `check_python_version()`; 5 E731, a lambda
+  assigned to a name; 1 E713), so the job `lint` would have failed. The rules are now F, E9, ERA001 and ARG; the E findings are not touched (splitting the 264 one-line statements would add lines, and `== True` is not the same as `is True` for a value that
+  is not a bool). The rule list had not been tried with ruff when 0.5.105 was made.
+- **Added:** `ERA001` and `ARG` in the rules of `pyproject.toml`. The tests are not checked for unused arguments (`per-file-ignores`): the fakes and mocks must have the signature of what they replace, and about 230 findings there would only be churn.
+- **Tests:** none new, as no behaviour changes (the job `lint` is the guard); two existing tests changed (the calls of `_queue_item_downloads`). The findings were not re-checked with ruff in the sandbox (no network); the whole suite passes.
+
+## 0.5.105 - 07.12.2026 - ruff finds no unused names and no undefined names any more, and the CI runs it
+
+First step of the code-health list: `ruff check` (without a config file) reported 52 findings in the script and the tests, all of them of the F rules. None is a change of behaviour. The new job `lint` of the CI workflow keeps it that way.
+
+- **Changed (script): 23 findings.** The second `import tempfile` (line 71; the one at line 30 stays). 13 `except ... as e:` whose `e` was never used: the name is gone. 6 probes `a = x.attribute` inside `try ... except AttributeError` (the 4 that ruff reported: `folder_name` of the new item in `handle_game_updates` and `sharedDownloads` in `cmd_update`, `cmd_verify` and `cmd_download`; and the two before them in
+  `handle_game_updates` (`sharedDownloads` and `folder_name` of the old item), which ruff would have reported next once the last `a` of the function is gone): they are `_ = x.attribute` now, as the probes next to them already were. Ruff's automatic ("unsafe") fix for the four would
+  have been `pass`, which can never raise `AttributeError`, so an entry of an old manifest would no longer get its default; that fix was not used. Three results that only validate (`int(type)` of a bonus type, `md5list.index(...)`, `int(root[...])`) keep the call, because
+  its `ValueError` is the signal, and lose the unused variable. `save_manifest_needed = False;` in `cmd_verify` was never read and is gone.
+- **Changed (script): `json_data` in `cmd_update`** is reported as undefined where the progress line of page 2 and later reads the page count. It is not a bug: the page before has set it (the new guard test below runs three pages). The name is also set to `None` before the
+  loop now, so that it is defined however the loop is read.
+- **Changed (tests): 29 findings in 23 files:** 21 unused imports and 8 unused variables (the call on the right of an assignment stays where it has an effect).
+- **Added:** `pyproject.toml` (target Python 3.8; the rules are F and E9, see 0.5.106), `requirements-lint.txt` (ruff; the workflow installs from the requirements files, a test forbids a package list in the workflow) and the job `lint` in
+  `.github/workflows/tests.yml` (Ubuntu, Python 3.12, `python -m ruff check`, not allowed to fail). `ruff` is not pinned: a new release may report new findings; pin it in `requirements-lint.txt` if that should not fail the build.
+- **Not done on purpose:** ruff's other rules (commented-out code `ERA`, unused parameters `ARG`) are not switched on; the commented-out code and the unused parameters are the next steps of the code-health list.
+- **Tests:** 1 new, a guard, in `tests/test_update_pages.py`: an update over three pages reads every page and the progress lines say `page 2 / 3` and `page 3 / 3`. It passes on 0.5.104 as well (the path was never tested). One mutation (the page count replaced by the page
+  number) was caught. The 52 findings were not re-checked with ruff in the sandbox (no network); the whole suite passes (see the summary of the patch).
+
 ## 0.5.104 - 02.12.2026 - importing the script no longer touches the console or the process: start_logging() does it when the program starts
 
 Step J-2 of finding J (importing the script has side effects, which hinder isolated tests; see the known issues). Before the change was made, each effect was switched off in turn on a copy and the whole suite run: without the

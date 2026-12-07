@@ -161,7 +161,7 @@ class PathLimitQueueTests(LogCase):
         job = SimpleNamespace(work_dict={}, provisional_dict={}, sizes={}, lock=threading.Lock(), downloadLimit=None, dryrun=True, skippreallocation=True, queue=None)
         game = g.AttrDict(id=1, title='alpha', folder_name='alpha')
         with mock.patch.object(g, '_windows_path_limit_in_effect', lambda: limit_in_effect):
-            g._queue_item_downloads(job, game, items, self.home, self.downloaddir, self.provisionaldir, [], [game])
+            g._queue_item_downloads(job, items, self.home, self.downloaddir, self.provisionaldir, [], [game])
         return job
 
     def notes(self):

@@ -2,7 +2,6 @@
 open in Excel is locked), instead of ending with a PermissionError and a traceback."""
 import builtins
 import csv
-import io
 import os
 import shutil
 import tempfile

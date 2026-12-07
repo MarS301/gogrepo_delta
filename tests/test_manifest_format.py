@@ -328,7 +328,7 @@ class ExportTests(TempDirTests):
             self.assertEqual(f.read(3), b'\xef\xbb\xbf')
 
     def test_on_disk_column(self):
-        items = self.make_library()
+        self.make_library()
         os.makedirs('lib/game_0')
         with open('lib/game_0/setup_0.exe', 'wb') as f:
             f.write(b'x' * (1234567 + 0))                  # right size

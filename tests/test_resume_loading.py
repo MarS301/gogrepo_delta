@@ -1,7 +1,6 @@
 """Entry 0.5.86: the resume file. Finding A: an old-format resume file was read after a text replacement of every '{' and '}', which also changed
 braces inside titles and changelogs. Finding B: a resume file that could not be read or understood was taken for 'nothing to resume', so a damaged
 file silently became a fresh update. Now only a missing file means 'no resume file'; anything else stops the run with a message, and nothing is changed."""
-import contextlib
 import os
 import shutil
 import tempfile

@@ -352,7 +352,7 @@ class ReadOnlyTests(Reports):
                 g.rmtree_force(os.path.join(self.lib, 'x'))
 
     def test_a_normal_folder_is_removed_without_a_deprecation_warning(self):
-        folder = self.make('plain', 'a', 'b.txt', data=b'x')
+        self.make('plain', 'a', 'b.txt', data=b'x')
         with warnings.catch_warnings():
             warnings.simplefilter('error')
             g.rmtree_force(os.path.join(self.lib, 'plain'))

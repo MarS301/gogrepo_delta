@@ -1,6 +1,5 @@
 """The download read loop: stall watchdog and read size (CPU usage). Uses fake responses, no network."""
 import io
-import logging
 import threading
 import time
 import unittest

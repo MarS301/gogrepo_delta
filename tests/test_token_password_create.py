@@ -1,6 +1,5 @@
 """Entry 72: a new token password that was typed twice and does not match (or is empty) is asked for again (up to 3 times, from a terminal)
 instead of ending the run with a traceback. In the log of a real run this happened in the middle of a token refresh."""
-import logging
 import os
 import shutil
 import tempfile

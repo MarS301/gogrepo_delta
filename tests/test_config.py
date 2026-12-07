@@ -101,7 +101,6 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(g.__version__, '0.5.%d' % numbers[0])
 
     def test_entries_from_24_on_are_headed_with_their_version_the_older_ones_are_not(self):
-        import re
         for number, heading in changelog_headings():
             if number >= 24:
                 self.assertTrue(heading.startswith('## 0.5.%d - ' % number), heading)

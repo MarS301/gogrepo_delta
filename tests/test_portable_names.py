@@ -8,8 +8,6 @@ import hashlib
 import logging
 import os
 import random
-import shutil
-import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest import mock

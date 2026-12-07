@@ -1,0 +1,13 @@
+# Settings of the tools used on this repository. Only ruff is configured here (the CI job `lint` runs it; see requirements-lint.txt).
+[tool.ruff]
+target-version = "py38"     # the oldest Python on which the program still starts (README: best effort)
+
+[tool.ruff.lint]
+# F pyflakes (unused names, undefined names), E9 syntax errors, ERA001 commented-out code, ARG unused arguments.
+# The other E rules (E4, E7) are left out on purpose: they report 354 style findings in this code (statements on one line, == None, names such as l),
+# see the entry 0.5.106 of CHANGELOG.md.
+select = ["E9", "F", "ERA001", "ARG"]
+
+[tool.ruff.lint.per-file-ignores]
+# The fakes and mocks of the tests must have the signature of what they replace, so they often do not read every argument.
+"tests/**" = ["ARG"]

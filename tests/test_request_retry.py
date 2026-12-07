@@ -4,9 +4,7 @@ import email.utils
 import inspect
 import io
 import logging
-import os
 import time
-import types
 import unittest
 from unittest import mock
 
