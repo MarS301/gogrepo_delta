@@ -306,7 +306,7 @@ def sc_faults(srv, root):
     return dict(items=w.items, kwargs={})
 @scenario
 def sc_bad_xml(srv, root):
-    w = World(srv); g = w.game(1, 'xmls'); d = {}
+    w = World(srv); g = w.game(1, 'xmls')
     def add(name, seed, size, **kw): e, data = w.file('xmls', name, seed, size, **kw); g['downloads'].append(e); return data
     data = blob(1, 2200)
     add('size_mismatch.exe', 1, 2200, xml_override=chunk_xml('size_mismatch.exe', data, total=9999))

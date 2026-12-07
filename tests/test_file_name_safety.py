@@ -149,7 +149,7 @@ class QueueTests(unittest.TestCase):
                               skippreallocation=True, queue=None)
         game = g.AttrDict(id=1, title='alpha', folder_name='alpha')
         downloaddir, provisionaldir = os.path.join(self.dir, 'lib', '!downloading', 'alpha'), os.path.join(self.dir, 'lib', '!downloading', '!provisional', 'alpha')
-        g._queue_item_downloads(job, game, items, self.home, downloaddir, provisionaldir, list(skipfiles), [game])
+        g._queue_item_downloads(job, items, self.home, downloaddir, provisionaldir, list(skipfiles), [game])
         return job
 
     def warnings(self):

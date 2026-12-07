@@ -189,7 +189,7 @@ class UseBackupTests(UnattendedTestCase):
 class CommandLineTests(UnattendedTestCase):
     def run_main(self, *argv):
         g.run_report.reset()
-        out, err = io.StringIO(), io.StringIO()
+        out = io.StringIO()
         with mock.patch.object(g, 'makeGOGSession', side_effect=AssertionError('the network must not be touched')), \
                 mock.patch.object(g, 'load_token', side_effect=AssertionError('the token must not be read')), \
                 contextlib.redirect_stdout(out), self.assertLogs('gogrepoc', level='DEBUG') as logs:

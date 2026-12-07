@@ -4,7 +4,6 @@ import os
 import shutil
 import tempfile
 import unittest
-from unittest import mock
 
 import _bootstrap  # noqa: F401
 import gogrepo_delta as g

@@ -305,7 +305,7 @@ class UpdateTests(Base):
         self.assertEqual(len(fake.urls('/gameDetails/')), 1)
 
     def test_the_movie_item_has_its_own_media_type_and_folder(self):
-        with self.gog(details={}) as fake:
+        with self.gog(details={}):
             self.update()
         movie = self.manifest()[DELIVERANCE_SLUG]
         self.assertEqual((movie.media_type, movie.title, movie.folder_name), ('2', DELIVERANCE_SLUG, DELIVERANCE_SLUG + '-movie'))
@@ -313,7 +313,7 @@ class UpdateTests(Base):
         self.assertEqual((game.media_type, game.folder_name), ('1', 'game_000'))
 
     def test_the_best_video_and_the_subtitles_are_in_the_manifest_without_an_os(self):
-        with self.gog() as fake:
+        with self.gog():
             self.update()
         movie = self.manifest()[DELIVERANCE_SLUG]
         self.assertEqual(self.files(movie), ['en1patch1.bin', 'en1video1.bin'])

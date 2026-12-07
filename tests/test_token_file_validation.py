@@ -2,7 +2,6 @@
 cannot ask for unlimited memory or time, the key derivation can be made stronger, and a plain save over an encrypted file is said aloud."""
 import base64
 import copy
-import json
 import types
 import unittest
 from unittest import mock

@@ -3,7 +3,7 @@ import unittest
 import _bootstrap  # noqa: F401
 from gogrepo_delta import AttrDict
 from gogrepo_delta import (item_checkdb, makeDeDuplicateName, deDuplicateName,
-                      deDuplicateList, handle_game_updates, numbered_name, move_with_increment_on_clash)
+                      deDuplicateList, handle_game_updates, numbered_name)
 
 T1 = '2020-01-01T00:00:00+00:00'
 T2 = '2021-06-01T12:00:00+00:00'

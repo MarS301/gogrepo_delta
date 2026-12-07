@@ -1,6 +1,5 @@
 """Entry 76: a game whose details cannot be fetched is tried again by the next updates (the resume manifest), but only `resume_retry_count`
 times; then it is given up, so that it no longer holds back the update that was asked for. A fake GOG account API (patched `request`)."""
-import contextlib
 import os
 import shutil
 import tempfile

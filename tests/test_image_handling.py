@@ -102,7 +102,7 @@ class ImageHandlingTests(unittest.TestCase):
     def test_complete_background_metadata_prunes_stale_keys_after_success(self):
         item = AttrDict(bg_urls=AttrDict(Current='images.gog.com/current-bg'), bg_urls_complete=True)
         old_dir = os.path.join(self.images, 'bg_urls', 'removed-key')
-        old = self.write(os.path.join(old_dir, 'images.gog.com', 'removed.jpg'), b'old background')
+        self.write(os.path.join(old_dir, 'images.gog.com', 'removed.jpg'), b'old background')
         with mock.patch.object(app, 'request', return_value=FakeResponse(b'current background')):
             app._download_image_from_item_keys(None, item, 'bg_urls', self.images, self.orphans, False,
                                                metadata_complete=True)
