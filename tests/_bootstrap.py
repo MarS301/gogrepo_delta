@@ -3,7 +3,14 @@
 The script needs requests, html5lib and psutil at import time. If html5lib/psutil are not installed
 (for example in a bare CI container) harmless empty stand-ins are used so the pure-logic tests can
 still run; none of the code under test touches them."""
-import atexit, contextlib, importlib.util, os, shutil, sys, tempfile, types
+import atexit
+import contextlib
+import importlib.util
+import os
+import shutil
+import sys
+import tempfile
+import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

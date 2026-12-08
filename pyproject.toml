@@ -1,13 +1,34 @@
-# Settings of the tools used on this repository. Only ruff is configured here (the CI job `lint` runs it; see requirements-lint.txt).
+# Settings of the tools used on this repository: ruff (the CI job `lint` runs it; see requirements-lint.txt), mypy (run by hand) and coverage
+# (the workflow coverage.yml runs it; see requirements-coverage.txt).
 [tool.ruff]
 target-version = "py38"     # the oldest Python on which the program still starts (README: best effort)
 
 [tool.ruff.lint]
-# F pyflakes (unused names, undefined names), E9 syntax errors, ERA001 commented-out code, ARG unused arguments.
-# The other E rules (E4, E7) are left out on purpose: they report 354 style findings in this code (statements on one line, == None, names such as l),
-# see the entry 0.5.106 of CHANGELOG.md.
-select = ["E9", "F", "ERA001", "ARG"]
+# F pyflakes (unused names, undefined names), E9 syntax errors, ERA001 commented-out code, ARG unused arguments, and a few of the E rules that
+# change nothing when they are followed: E401 one import per line, E703 no semicolon at the end of a line, E711 `is None` instead of `== None`,
+# E713 `not in`, E741 no variable named l. Not selected on purpose: E402 (the imports after check_python_version() belong there), E701 and E702
+# (264 statements on one line, all in the tests), E712 (`== True` is not `is True` for a value that is not a bool), E731.
+select = ["E9", "F", "ERA001", "ARG", "E401", "E703", "E711", "E713", "E741"]
 
 [tool.ruff.lint.per-file-ignores]
-# The fakes and mocks of the tests must have the signature of what they replace, so they often do not read every argument.
-"tests/**" = ["ARG"]
+# The fakes and mocks of the tests must have the signature of what they replace, so they often do not read every argument; the tests also use
+# l as a name for a line in many places.
+"tests/**" = ["ARG", "E741"]
+
+[tool.mypy]
+# Run it with: py -m mypy gogrepo_delta.py. Without --check-untyped-defs mypy does not look inside a function that has no annotations, which is
+# nearly the whole program, so a run without errors says little.
+
+[[tool.mypy.overrides]]
+# Packages without type stubs, and modules that exist only on one platform or only when the optional package is installed.
+module = ["html5lib", "psutil", "CoreFoundation", "objc", "PyQt5", "PyQt5.*"]
+ignore_missing_imports = true
+
+[tool.coverage.run]
+# The tests start the program in subprocesses; `patch` measures those too. It also makes the data files parallel (one file per process), so
+# combine them before reporting:
+#   python -m coverage run -m pytest -q tests
+#   python -m coverage combine
+#   python -m coverage report --include=gogrepo_delta.py --show-missing
+patch = ["subprocess"]
+omit = ["*/tests/*"]

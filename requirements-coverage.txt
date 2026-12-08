@@ -1,0 +1,2 @@
+# For the workflow coverage.yml, and for running coverage by hand (settings: pyproject.toml): python -m coverage run -m pytest -q tests
+coverage>=7.10            # [run] patch = subprocess, which measures the program that the tests start, needs 7.10

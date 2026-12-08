@@ -1,5 +1,8 @@
 """Line coverage of cmd_download over all rig scenarios:  python cover.py path/to/gogrepo_delta.py"""
-import ast, os, sys, threading
+import ast
+import os
+import sys
+import threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rig
 path = os.path.abspath(sys.argv[1]); target = os.path.realpath(path)

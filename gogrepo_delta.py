@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.106'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.107'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -119,13 +119,13 @@ if not ((platform.system() == "Darwin") or (platform.system() == "Windows")):
 try:
     from html2text import html2text
 except ImportError:
-    def html2text(x): return x
+    def html2text(x): return x   # type: ignore[misc]
 
 # BLAKE3 (entry 38): optional. Without the package the program works exactly as before, MD5 only.
 try:
     import blake3 as _blake3
 except ImportError:
-    _blake3 = None
+    _blake3 = None   # type: ignore[assignment]
 
 
 GENERIC_READ = 0x80000000
@@ -372,7 +372,7 @@ log_exception = rootLogger.exception
 SUMMARY_MAX_ITEMS = SETTING_VALUES['summary_max_items']
 NO_MD5_MESSAGE = ("No MD5 data was available for {count} file(s), so they can only be checked by file size: {items}. "
                   "This is normal for some GOG files (many patches and extras have no MD5). Use -debug for per-file details.")
-_summarised = {}
+_summarised = {}   # type: dict
 _summarised_lock = threading.Lock()
 
 def note_summarised(key, item, message):
@@ -1345,7 +1345,8 @@ def _windows_console_input(fd):
     """True if the file descriptor is a real Windows console (someone can type into it).
     isatty() is not enough on Windows: it also says yes for the NUL device, which is what a scheduled task or
     'command < NUL' gives as input. Only a real console has a console mode."""
-    import ctypes, msvcrt
+    import ctypes
+    import msvcrt
     from ctypes import wintypes
     kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
@@ -2513,10 +2514,10 @@ def handle_game_updates(olditem, newitem,strict, update_downloads_strict, update
                     if oldDownload.name == newDownload.name:
                         candidate = oldDownload #Match already exists
                         break #Can't be overriden so end it now
-                    if oldDownload.name != newDownload.name and ( candidate == None or candidate.md5 == None ) : #Will not override and gets overridden by a perfect match (also allows only one match)
+                    if oldDownload.name != newDownload.name and ( candidate is None or candidate.md5 is None ) : #Will not override and gets overridden by a perfect match (also allows only one match)
                          candidate = oldDownload
             else:
-                if oldDownload.size == newDownload.size and oldDownload.name == newDownload.name and oldDownload.lang == newDownload.lang and candidate == None:
+                if oldDownload.size == newDownload.size and oldDownload.name == newDownload.name and oldDownload.lang == newDownload.lang and candidate is None:
                     candidate = AttrDict(**oldDownload.copy())
                     if strict:
                         candidate.blake3 = None    # entry 38: no md5 to confirm it is the same file, so the recorded BLAKE3 goes too
@@ -2524,7 +2525,7 @@ def handle_game_updates(olditem, newitem,strict, update_downloads_strict, update
                            candidate.prev_verified = False
                         except AttributeError:
                             pass
-        if candidate != None:
+        if candidate is not None:
             try:
                 _ = candidate.unreleased
             except AttributeError:
@@ -2564,7 +2565,7 @@ def handle_game_updates(olditem, newitem,strict, update_downloads_strict, update
             if candidate.name != newDownload.name:
                 info('  -> in folder_name "{}" a download has changed name "{}" -> "{}"'.format(newitem.folder_name,candidate.name,newDownload.name))
                 newDownload.old_name  = candidate.name
-            if (candidate.md5 != None and candidate.md5 == newDownload.md5 and candidate.size == newDownload.size) or ( newDownload.unreleased and candidate.unreleased ):
+            if (candidate.md5 is not None and candidate.md5 == newDownload.md5 and candidate.size == newDownload.size) or ( newDownload.unreleased and candidate.unreleased ):
                 #Not released or MD5s match , so whatever the update was it doesn't matter
                 newDownload.old_updated = newestUpdateTime
                 newDownload.updated =  newestUpdateTime
@@ -2580,15 +2581,15 @@ def handle_game_updates(olditem, newitem,strict, update_downloads_strict, update
     for newExtra in newitem.extras:
         candidate = None
         for oldExtra in olditem.extras:
-            if (oldExtra.md5 != None):
+            if (oldExtra.md5 is not None):
                 if oldExtra.md5 == newExtra.md5 and oldExtra.size == newExtra.size:
                     if oldExtra.name == newExtra.name:
                         candidate = oldExtra #Match already exists
                         break #Can't be overriden so end it now
-                    if oldExtra.name != newExtra.name and (candidate == None or candidate.md5 == None):
+                    if oldExtra.name != newExtra.name and (candidate is None or candidate.md5 is None):
                         candidate = oldExtra
             else:
-                if oldExtra.name == newExtra.name and oldExtra.size == newExtra.size and candidate == None:
+                if oldExtra.name == newExtra.name and oldExtra.size == newExtra.size and candidate is None:
                     candidate = AttrDict(**oldExtra.copy())
                     if strict:
                         candidate.blake3 = None    # entry 38
@@ -2596,7 +2597,7 @@ def handle_game_updates(olditem, newitem,strict, update_downloads_strict, update
                             candidate.prev_verified = False
                         except AttributeError:
                             pass
-        if candidate != None:
+        if candidate is not None:
             try:
                 _ = candidate.unreleased
             except AttributeError:
@@ -2636,7 +2637,7 @@ def handle_game_updates(olditem, newitem,strict, update_downloads_strict, update
             if candidate.name != newExtra.name:
                 info('  -> in folder_name "{}" an extra has changed name "{}" -> "{}"'.format(newitem.folder_name,candidate.name,newExtra.name))
                 newExtra.old_name  = candidate.name
-            if (candidate.md5 != None and candidate.md5 == newExtra.md5 and candidate.size == newExtra.size) or ( newExtra.unreleased and candidate.unreleased ):
+            if (candidate.md5 is not None and candidate.md5 == newExtra.md5 and candidate.size == newExtra.size) or ( newExtra.unreleased and candidate.unreleased ):
                 #Not released or MD5s match , so whatever the update was it doesn't matter
                 newExtra.old_updated = newestUpdateTime
                 newExtra.updated =  newestUpdateTime
@@ -2876,7 +2877,7 @@ def fetch_file_info(d, fetch_md5,save_md5_xml,updateSession,product_api_context=
                 debug("End exception report.")
         else:
             d.md5_exempt = True
-    if d.updated == None:
+    if d.updated is None:
         d.raw_updated = d.gog_data.headers["last-modified"]
         d.updated = email.utils.parsedate_to_datetime(d.raw_updated).isoformat() #Standardize
 
@@ -2974,7 +2975,7 @@ def filter_downloads(out_list, downloads_list, lang_list, os_list,save_md5_xml,u
                                         warn("The handled exception was:")
                                         log_exception('')
                                         warn("End exception report.")
-                                    if d.md5_exempt == True or d.md5 != None:
+                                    if d.md5_exempt == True or d.md5 is not None:
                                         md5_success = True
 
 
@@ -3067,7 +3068,7 @@ def filter_extras(out_list, extras_list,save_md5_xml,updateSession,product_api_c
                         warn("The handled exception was:")
                         log_exception('')
                         warn("End exception report.")
-                    if d.md5_exempt == True or d.md5 != None:
+                    if d.md5_exempt == True or d.md5 is not None:
                         md5_success = True
                 href_ds.append([d,file_info_success])
         if unreleased:
@@ -3210,7 +3211,7 @@ def deDuplicateName(potentialItem,clashDict,strictDupe):
             except ValueError:
                 #Do this early, so we can abort early if need to rely on size match.
                 existingDict[potentialItem.size].append(potentialItem.md5) #Mark as resolved
-                if ((not strictDupe) and (None in md5list or potentialItem.md5 == None)):
+                if ((not strictDupe) and (None in md5list or potentialItem.md5 is None)):
                     return None
                 else:
                     potentialItem.name = makeDeDuplicateName(potentialItem.name,prevItemsCount)
@@ -3790,7 +3791,7 @@ def cmd_list(words, os_list, skipos_list, lang_list, skiplang_list, output_forma
             rows.append((str(game.id), game.title, getattr(game, 'long_title', game.title),
                          'movie' if media_of(game) == GOG_MEDIA_TYPE_MOVIE else 'game',
                          ','.join(LIST_OS_NAMES.get(o, o) for o in sorted(set(e.os_type for e in installers))) or '-',
-                         ','.join(sorted(code_of.get(l, l) for l in set(l for e in installers for l in shown_langs(e)))) or '-',
+                         ','.join(sorted(code_of.get(lang, lang) for lang in set(lang for e in installers for lang in shown_langs(e)))) or '-',
                          str(len(everything)), pretty_size(sum(getattr(e, 'size', 0) or 0 for e in everything))))
         header = ('ID', 'TITLE', 'NAME', 'MEDIA', 'OS', 'LANG', 'FILES', 'SIZE')
         widths = [max(_display_width(r[i]) for r in rows + [header]) for i in range(8)]
@@ -5140,11 +5141,11 @@ def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,
     save_updateonly = updateonly
 
     if not gamesdb and not skipknown and not updateonly:
-        partial = False;
+        partial = False
 
     if partial:
-        skipknown = True;
-        updateonly = True;
+        skipknown = True
+        updateonly = True
 
     updateSession = makeGOGSession()
 
@@ -5663,7 +5664,7 @@ def output_diagnostic_data(sorted_gamesdb,verbose=False):
         for sub_item in game.get('available_langs') or {}:
             used_languages = list(set(used_languages + game.available_langs[sub_item]))
             for used_language in game.available_langs[sub_item]:
-                if not ( used_language in known_languages):
+                if used_language not in known_languages:
                     info("Unknown language in manifest: " + used_language + " in game " + str(game.id) + " : " + game.title)
         for download in game.downloads + game.extras:
             if download.name:
@@ -6983,7 +6984,7 @@ def _download_with_chunk_verification(job, tid, href, path, downloading_path, sz
                                         assert out.tell() == start
                                         dlsz = _download_ioloop(job, tid, path, response, out)
                                         if (dlsz == (end - start)+1 and out.tell() == end + 1):
-                                            downloadSegmentSuccess= True;
+                                            downloadSegmentSuccess= True
                                             succeed = succeed and True
                                         else:
                                             with job.lock:
@@ -6994,7 +6995,7 @@ def _download_with_chunk_verification(job, tid, href, path, downloading_path, sz
                                                 time.sleep(wait)     # as the plain download loop does (this one does not hold job.lock meanwhile)
                                             else:
                                                 error("failed to download %s, byte_range=%s" % (os.path.basename(path), str(se)))
-                                                succeed = succeed and False;
+                                                succeed = succeed and False
                                         retries = retries -1
                                 except requests.HTTPError:
                                     with job.lock:
@@ -7037,7 +7038,7 @@ def _download_without_chunk_verification(job, tid, href, path, downloading_path,
                     assert out.tell() == start
                     dlsz = _download_ioloop(job, tid, path, response, out)
                     if (dlsz == (end - start)+1 and out.tell() == end + 1):
-                        downloadSuccess= True;
+                        downloadSuccess= True
                         succeed = True
                     else:
                         wait = _jittered(HTTP_RETRY_DELAY)
@@ -7172,7 +7173,7 @@ def _report_progress(job):
 def _finish_provisional_downloads(job):
     """Move completed downloads from !provisional to their final place and reset their 'needs update' flags in the manifest.
     This is done in the main thread after all downloader threads have finished."""
-    wChanged = False;
+    wChanged = False
     work_writable_items = None
 
     #Everything here would be done inside a lock so may as well process it in the main thread.
@@ -7188,7 +7189,7 @@ def _finish_provisional_downloads(job):
             run_report.count('files downloaded', 1, job.transferred[path])        # the data that really came from GOG
         else:                                         # marked for change, but chunk by chunk it was already right: no transfer
             run_report.count('files verified in place (nothing downloaded)', 1, size)
-        if writable_game_item != None:
+        if writable_game_item is not None:
             try:
                 _ = writable_game_item.force_change
             except AttributeError:
@@ -7902,13 +7903,13 @@ def cmd_verify(gamedir, skipextras, skipids,  check_md5, check_filesize, check_z
             _ = game.galaxyDownloads
         except AttributeError:
             game.galaxyDownloads = []
-            game_changed = True;
+            game_changed = True
 
         try:
             _ = game.sharedDownloads
         except AttributeError:
             game.sharedDownloads = []
-            game_changed = True;
+            game_changed = True
 
 
         if skipextras:
@@ -7960,7 +7961,7 @@ def cmd_verify(gamedir, skipextras, skipids,  check_md5, check_filesize, check_z
                 _ = itm.prev_verified
             except AttributeError:
                 itm.prev_verified = False
-                game_changed = True;
+                game_changed = True
 
             try:
                 _ = itm.unreleased
@@ -8133,7 +8134,7 @@ def cmd_verify(gamedir, skipextras, skipids,  check_md5, check_filesize, check_z
                     itm.old_updated = None
                     old_last_updated = None
                 if not fail:
-                    itm.prev_verified= True;
+                    itm.prev_verified= True
                     if md5_proven:
                         itm.force_change = False #Verified as correct by MD5 match (or by the BLAKE3 recorded for an MD5-verified file)
                         itm.old_updated = itm.updated
@@ -8145,12 +8146,12 @@ def cmd_verify(gamedir, skipextras, skipids,  check_md5, check_filesize, check_z
                         itm.force_change = False #Flag has been set to accept matching name / size and passing the zip test as the correct file
                         itm.old_updated = itm.updated
                 else:
-                    itm.prev_verified=False;
+                    itm.prev_verified=False
                 if (old_verify != itm.prev_verified or old_last_updated != itm.old_updated or itm.force_change != old_force_change):
-                    game_changed = True;
+                    game_changed = True
             else:
                 if itm.prev_verified:
-                    itm.prev_verified=False;
+                    itm.prev_verified=False
                     game_changed = True
                 game_missing.append(itm_dirpath)
                 run_report.fail(itm_dirpath, 'missing')
@@ -9057,7 +9058,7 @@ class Wakelock:
                 self._PMassertion = a
         if (not (platform.system() == "Windows" or platform.system() == "Darwin")) and  ('PyQt5.QtDBus' in sys.modules):
             self.inhibitor = self._get_inhibitor()
-            if (self.inhibitor != None):
+            if (self.inhibitor is not None):
                 self.inhibitor.inhibit()
 
     def release_wakelock(self):
@@ -9083,7 +9084,7 @@ class DBusSystemInhibitor:
         bus = PyQt5.QtDBus.QDBusConnection.systemBus()
         introspection = PyQt5.QtDBus.QDBusInterface(self.name,self.path,"org.freedesktop.DBus.Introspectable",bus)
         serviceIntrospection = xml.etree.ElementTree.fromstring(PyQt5.QtDBus.QDBusReply(introspection.call("Introspect")).value())
-        methodExists = False;
+        methodExists = False
         for interface in serviceIntrospection.iter("interface"):
             if interface.get('name') == self.interface_name:
                 for method in interface.iter("method"):

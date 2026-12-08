@@ -18,3 +18,9 @@ cookies*.*
 
 # Authentication token (encrypted by default; may be plaintext by explicit opt-in)
 gog-token.json
+
+# Coverage data and reports
+.coverage
+.coverage.*
+coverage-data/
+htmlcov/
