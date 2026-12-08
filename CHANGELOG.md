@@ -40,6 +40,23 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
 
+## 0.5.108 - 08.12.2026 - the shared option groups of the commands are built by three helpers, and the unused Gnome inhibitor classes are gone
+
+Third step of the code-health list (D8 of the handover), and the first one that changes the shape of the code. No change of behaviour: the command line is the same.
+
+- **Changed (script): the shared option groups of `build_parser` (D8).** `add_tag_flags` builds `-tags`, `-notags` and `-skiptags` (six commands; `list` passes its own help text for `-tags` and `-skiptags`), `add_id_flags` builds `-ids` and `-skipids`
+  (five commands; it returns the group, so that `download` and `verify` can add the deprecated `-id` to it), and `add_exclusive_list_flags` builds the pairs `-os`/`-skipos` and `-lang`/`-skiplang` (12 pairs; the order and the action of every option are
+  passed by the caller: `update` and `download` take `extend`, the others `store`, and `download` lists `-lang` before `-skiplang`). The help texts stay where they were, in the call of the command; only what was repeated is gone: the tag filter says
+  its text once, not five times.
+- **How it was checked.** The command line was described before and after by a script (not part of the repository): all 14 commands with their 223 options and every attribute of each (flag, dest, action, nargs, default, type, choices, help, order), the
+  groups and the mutually exclusive groups, the `-h` text of every command (38,803 characters), the result of parsing 506 generated command lines (every option of every command, with and without a value) and the 40 error messages for two options of one group.
+  Both descriptions are identical, byte for byte.
+- **Removed (script): `DBusSessionInhibitor` and `GnomeSessionInhibitor` (39 lines).** Nothing created them since the code that did was commented out (removed in 0.5.106), no test used them, and they could never have run: they called `PyQt5.QtDbus`, and the
+  name is `PyQt5.QtDBus`. The systemd inhibitor `DBusSystemInhibitor` is the one in use and is untouched. The comment in `Wakelock._get_inhibitor` names what was dropped; git has the classes.
+- **Size:** the script is 70 lines and 5,599 bytes smaller (the parser 28 lines, the two classes 39).
+- **Tests:** 1 new file, `tests/test_parser_groups.py` (7 tests): which commands have which groups, which options exclude each other, what they take, the tag filter text that is the same in five commands, and the refusal of two options of a group. It passes on
+  0.5.107 as well (the behaviour is old), and two mutations (a group that is no longer exclusive, an `extend` that became `store`) are caught. The whole suite passes. Neither ruff nor mypy was run on this entry in the sandbox (no network).
+
 ## 0.5.107 - 07.12.2026 - the E findings of ruff that change nothing are fixed, and mypy runs through
 
 Third step of the code-health list. `ruff check` with the rules E4 and E7 reported 354 findings in all; the ones that can be followed without a change of behaviour are fixed and now checked, the others are left out of the rules on purpose (see `pyproject.toml`).
