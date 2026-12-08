@@ -1,5 +1,8 @@
 """Tests for the combined MD5 warnings and the quiet_statuses option of request()."""
-import logging, threading, time, unittest
+import logging
+import threading
+import time
+import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import _bootstrap  # noqa: F401
 import requests

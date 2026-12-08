@@ -1,5 +1,9 @@
 """Tests for atomic manifest/token/config saving."""
-import os, shutil, stat, tempfile, unittest
+import os
+import shutil
+import stat
+import tempfile
+import unittest
 from unittest import mock
 import _bootstrap  # noqa: F401
 import gogrepo_delta as NEW

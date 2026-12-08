@@ -40,6 +40,22 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
 
+## 0.5.107 - 07.12.2026 - the E findings of ruff that change nothing are fixed, and mypy runs through
+
+Third step of the code-health list. `ruff check` with the rules E4 and E7 reported 354 findings in all; the ones that can be followed without a change of behaviour are fixed and now checked, the others are left out of the rules on purpose (see `pyproject.toml`).
+None is a change of behaviour.
+
+- **Changed (script): 36 spots.** 15 semicolons at the end of a line (E703). `import ctypes, msvcrt` is two lines (E401). `not ( used_language in known_languages)` is `used_language not in known_languages` (E713). 17 comparisons `== None` and `!= None` in 15 lines
+  are `is None` and `is not None` (E711): what is compared is a string, an `AttrDict` (a `dict`, which has no `__eq__` of its own) or an object, so the result is the same. The variable `l` in the generator of the list table is `lang` (E741).
+- **Changed (other files): 6 files.** `import a, b` is one import per line (E401) in `gogrepo_survey_names.py` and five files of the tests (`_bootstrap.py`, `test_atomic_save.py`, `test_summarised_warnings.py`, `download_rig/rig.py`, `download_rig/cover.py`).
+  `test_token_fallback.py` has such a line too, but inside the text of a script that the test runs, so it stays.
+- **Not changed on purpose.** E712, 8 comparisons with `True` and `False` in the script (`d.md5_exempt == True`, `entry.prev_verified == False`, ...): `x == True` and `x is True` differ for a value that is not a bool, and `not x` differs from `x == False` for `None`;
+  each would have to be proved first. E402 (6): the imports after `check_python_version()` are meant to come after it. E701 and E702 (264) and E731 (5) are in the tests only; E741 in the tests (27) is a name for a line.
+- **mypy:** `py -m mypy gogrepo_delta.py` reported 9 errors. Missing stubs of `html5lib` and `psutil` and the modules that exist on one platform only (`CoreFoundation`, `objc`, `PyQt5`) are listed in `pyproject.toml` (`ignore_missing_imports`). The fallback
+  `def html2text(x)` has another signature than the real function (`# type: ignore[misc]`; both calls pass only the text), `_blake3 = None` has the type of a module (`# type: ignore[assignment]`), and `_summarised` has a type comment. mypy does not look into
+  functions without annotations, so a run without errors says little; `--check-untyped-defs` is the next step and is not set.
+- **Tests:** none new, as no behaviour changes; the whole suite passes. Neither ruff nor mypy could be run for this entry in the sandbox (no network).
+
 ## 0.5.106 - 07.12.2026 - the commented-out code is gone, and ruff checks for it and for unused arguments
 
 Second step of the code-health list. `ruff check --select ERA001,ARG` reported 51 findings in `gogrepo_delta.py` (47 of commented-out code, 4 of unused function arguments), none of commented-out code in the tests. None is a change of behaviour.

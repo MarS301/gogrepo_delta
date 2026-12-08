@@ -10,7 +10,20 @@ test_download.py uses run() to check the current script against explicit expecta
 run() shortens the wait of the progress loop of cmd_download (DOWNLOAD_PROGRESS_INTERVAL, 1 second by default) to PROGRESS_INTERVAL: the loop only
 polls the worker threads and prints progress lines (which the snapshot leaves out), so a scenario takes milliseconds instead of a second or more. A scenario
 that needs the real wait puts its own (mod, 'DOWNLOAD_PROGRESS_INTERVAL', value) into its 'patch' list: those patches are applied after the defaults."""
-import contextlib, hashlib, importlib.util, logging, os, pprint, random, re, shutil, sys, tempfile, threading, time, types
+import contextlib
+import hashlib
+import importlib.util
+import logging
+import os
+import pprint
+import random
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 for _m in ('html5lib',):
@@ -674,7 +687,9 @@ def run(mod, name):
         os.chdir(cwd)
 
 def _run(mod, name):
-    import ctypes, ctypes.wintypes, platform
+    import ctypes
+    import ctypes.wintypes
+    import platform
     from unittest import mock
     from types import SimpleNamespace
     work = tempfile.mkdtemp(prefix='rig_'); srv = Server(); cwd = os.getcwd(); os.chdir(work)

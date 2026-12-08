@@ -2,7 +2,10 @@
 # Run it in the folder that holds the manifest, with gogrepo_delta.py next to it:
 #     python3 gogrepo_survey_names.py [LIBRARY_PATH]
 # With LIBRARY_PATH (the folder you download to) it also checks the Windows limit of 259 characters for every path the script builds.
-import collections, os, sys, unicodedata
+import collections
+import os
+import sys
+import unicodedata
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gogrepo_delta as g
 
