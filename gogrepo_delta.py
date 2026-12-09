@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.107'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.108'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -3325,6 +3325,30 @@ class GogArgumentParser(argparse.ArgumentParser):
         return self._wrap_group(super(GogArgumentParser, self).add_mutually_exclusive_group(*args, **kwargs))
 
 
+def add_tag_flags(parser, tags_help='only the games with one of these tags of your GOG library (any of them); with -ids: the games in both',
+                  skiptags_help='skip the games with one of these tags of your GOG library'):
+    """-tags and -notags (mutually exclusive) and -skiptags: the tag filter of the commands that work on a selection of games."""
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('-tags', action='store', help=tags_help, nargs='*', default=[])
+    group.add_argument('-notags', action='store_true', help='only the games that have no tag at all in your GOG library (not together with -tags)')
+    parser.add_argument('-skiptags', action='store', help=skiptags_help, nargs='*', default=[])
+
+
+def add_id_flags(parser, ids_help, skipids_help):
+    """-ids and -skipids (mutually exclusive). Returns the group, for the commands that have the deprecated -id in it too."""
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('-ids', action='store', help=ids_help, nargs='*', default=[])
+    group.add_argument('-skipids', action='store', help=skipids_help, nargs='*', default=[])
+    return group
+
+
+def add_exclusive_list_flags(parser, *options):
+    """Mutually exclusive options that take a list of values (-os with -skipos, -lang with -skiplang). Each option is (flag, action, help)."""
+    group = parser.add_mutually_exclusive_group()
+    for flag, action, help_text in options:
+        group.add_argument(flag, action=action, help=help_text, nargs='*', default=[])
+
+
 def add_common_flags(parser):
     """Options shared by every sub-command."""
     parser.add_argument('-nolog', action='store_true', help="doesn't write log file gogrepo.log")
@@ -3828,12 +3852,8 @@ def build_parser():
     g1.add_argument('-strictextrasupdate',action="store_true",help="Marks extras for updating, even if size and name match,  if the last updated time has changed and MD5s are not available or do not match  ")
     g1.add_argument('-md5xmls',action="store_true",help="Downloads the MD5 XML files for each item (where available) and outputs them to " + MD5_DIR_NAME)
     g1.add_argument('-nochangelogs',action="store_true",help="Skips saving the changelogs for games")
-    g2 = g1.add_mutually_exclusive_group()
-    g2.add_argument('-os', action='extend', help="operating system(s) to keep in the manifest (default: all; `all` also works)", nargs='*', default=[])
-    g2.add_argument('-skipos', action='store', help='skip operating system(s)', nargs='*', default=[])
-    g3 = g1.add_mutually_exclusive_group()
-    g3.add_argument('-lang', action='extend', help="game language(s) to keep in the manifest (default: all; `all` also works)", nargs='*', default=[])
-    g3.add_argument('-skiplang', action='store', help='skip game language(s)', nargs='*', default=[])
+    add_exclusive_list_flags(g1, ('-os', 'extend', "operating system(s) to keep in the manifest (default: all; `all` also works)"), ('-skipos', 'store', 'skip operating system(s)'))
+    add_exclusive_list_flags(g1, ('-lang', 'extend', "game language(s) to keep in the manifest (default: all; `all` also works)"), ('-skiplang', 'store', 'skip game language(s)'))
     g1.add_argument('-skiphidden',action='store_true',help='skip games marked as hidden')
     g1.add_argument('-installers', action='store', choices = ['standalone','both'], default = 'standalone',  help='GOG Installer type to use: standalone or both galaxy and standalone. Default: standalone (Deprecated)')
     g4 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
@@ -3841,13 +3861,8 @@ def build_parser():
     g4.add_argument('-skipknown', action='store_true', help='skip games already known by manifest')
     g4.add_argument('-updateonly', action='store_true', help='only games marked with the update tag')
     g4.add_argument('-full', action='store_true', help='all games on your account (default if -ids used)')
-    g5 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g5.add_argument('-ids', action='store', help='id(s)/titles(s) of (a) specific game(s) to update', nargs='*', default=[])
-    g5.add_argument('-skipids', action='store', help='id(s)/titles(s) of (a) specific game(s) not to update', nargs='*', default=[])
-    gt = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    gt.add_argument('-tags', action='store', help='only the games with one of these tags of your GOG library (any of them); with -ids: the games in both', nargs='*', default=[])
-    gt.add_argument('-notags', action='store_true', help='only the games that have no tag at all in your GOG library (not together with -tags)')
-    g1.add_argument('-skiptags', action='store', help='skip the games with one of these tags of your GOG library', nargs='*', default=[])
+    add_id_flags(g1, 'id(s)/titles(s) of (a) specific game(s) to update', 'id(s)/titles(s) of (a) specific game(s) not to update')
+    add_tag_flags(g1)
     g1.add_argument('-movies', action='store_true', help='also put your GOG movies into the manifest (opt-in: a movie can be many gigabytes). Movies are not chosen by -os; without this switch an update leaves the movies of the manifest as they are')
     g1.add_argument('-moviequality', action='store', default='best', help='which video variants of a movie to take: best (the highest resolution, the default), all, a quality such as 1080p or 720p or dvd, max:<quality> (the best that is not above it, e.g. max:1080p), or a list in the order of preference (1080p,720p); if none of the listed is offered the best is taken. Subtitles are always taken')
     g1.add_argument('-wait', action='store', type=float,
@@ -3865,13 +3880,8 @@ def build_parser():
     g2 = g1.add_mutually_exclusive_group()
     g2.add_argument('-skipextras', action='store_true', help='skip downloading of any GOG extra files')
     g2.add_argument('-skipgames', action='store_true', help='skip downloading of any GOG game files (deprecated, use -skipgalaxy -skipstandalone -skipshared instead)')
-    g3 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g3.add_argument('-ids', action='store', help='id(s) or title(s) of the game in the manifest to download', nargs='*', default=[])
-    g3.add_argument('-skipids', action='store', help='id(s) or title(s) of the game(s) in the manifest to NOT download', nargs='*', default=[])
-    gt = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    gt.add_argument('-tags', action='store', help='only the games with one of these tags of your GOG library (any of them); with -ids: the games in both', nargs='*', default=[])
-    gt.add_argument('-notags', action='store_true', help='only the games that have no tag at all in your GOG library (not together with -tags)')
-    g1.add_argument('-skiptags', action='store', help='skip the games with one of these tags of your GOG library', nargs='*', default=[])
+    g3 = add_id_flags(g1, 'id(s) or title(s) of the game in the manifest to download', 'id(s) or title(s) of the game(s) in the manifest to NOT download')
+    add_tag_flags(g1)
     g3.add_argument('-id', action='store', help='(deprecated) id or title of the game in the manifest to download')
     g1.add_argument('-covers', action='store_true', help='downloads cover images for each game')
     g1.add_argument('-backgrounds', action='store_true', help='downloads background images for each game')
@@ -3881,12 +3891,8 @@ def build_parser():
                     help='wait this long in hours before starting', default=0.0)  # sleep in hr
     g1.add_argument('-downloadlimit', action='store', type=float,
                     help='limit downloads to this many MB (approximately)', default=None)  # sleep in hr
-    g4 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g4.add_argument('-skipos', action='store', help='skip downloading game files for operating system(s)', nargs='*', default=[])
-    g4.add_argument('-os', action='extend', help="download game files only for operating system(s) (default: the operating system of this computer)", nargs='*', default=[])
-    g5 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g5.add_argument('-lang', action='extend', help="download game files only for language(s) (default: the language of your system, en if unknown)", nargs='*', default=[])
-    g5.add_argument('-skiplang', action='extend', help='skip downloading game files for language(s)', nargs='*', default=[])
+    add_exclusive_list_flags(g1, ('-skipos', 'store', 'skip downloading game files for operating system(s)'), ('-os', 'extend', "download game files only for operating system(s) (default: the operating system of this computer)"))
+    add_exclusive_list_flags(g1, ('-lang', 'extend', "download game files only for language(s) (default: the language of your system, en if unknown)"), ('-skiplang', 'extend', 'skip downloading game files for language(s)'))
     g1.add_argument('-skippreallocation',action='store_true',help='do not preallocate space for files')
     g1.add_argument('-noblake3', action='store_true', help='do not record a BLAKE3 checksum for each downloaded file (needs the optional blake3 package)')
     add_common_flags(g1)
@@ -3896,42 +3902,24 @@ def build_parser():
     g1 = sp1.add_parser('import', help='Import files with any matching MD5 checksums found in manifest')
     g1.add_argument('src_dir', action='store', help='source directory to import games from')
     g1.add_argument('dest_dir', action='store', help='directory to copy and name imported files to')
-    g2 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g2.add_argument('-skipos', action='store', help='skip importing game files for operating system(s)', nargs='*', default=[])
-    g2.add_argument('-os', action='store', help="import game files only for operating system(s) (default: the operating system of this computer)", nargs='*', default=[])
-    g3 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g3.add_argument('-skiplang', action='store', help='skip importing game files for language(s)', nargs='*', default=[])
-    g3.add_argument('-lang', action='store', help="import game files only for language(s) (default: the language of your system, en if unknown)", nargs='*', default=[])
+    add_exclusive_list_flags(g1, ('-skipos', 'store', 'skip importing game files for operating system(s)'), ('-os', 'store', "import game files only for operating system(s) (default: the operating system of this computer)"))
+    add_exclusive_list_flags(g1, ('-skiplang', 'store', 'skip importing game files for language(s)'), ('-lang', 'store', "import game files only for language(s) (default: the language of your system, en if unknown)"))
     # The options -skipextras and -skipgames are not offered by this command: the code path exists, but it is hardcoded as false, because extras have no MD5s.
     add_common_flags(g1)
     g1.add_argument('-skipgalaxy', action='store_true', help='skip downloading Galaxy installers')
     g1.add_argument('-skipstandalone', action='store_true', help='skip downloading standlone installers')
     g1.add_argument('-skipshared', action = 'store_true', help ='skip downloading installers shared between Galaxy and standalone')
-    g5 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g5.add_argument('-ids', action='store', help='id(s) or title(s) of the game in the manifest to import', nargs='*', default=[])
-    g5.add_argument('-skipids', action='store', help='id(s) or title(s) of the game(s) in the manifest to NOT import', nargs='*', default=[])
-    gt = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    gt.add_argument('-tags', action='store', help='only the games with one of these tags of your GOG library (any of them); with -ids: the games in both', nargs='*', default=[])
-    gt.add_argument('-notags', action='store_true', help='only the games that have no tag at all in your GOG library (not together with -tags)')
-    g1.add_argument('-skiptags', action='store', help='skip the games with one of these tags of your GOG library', nargs='*', default=[])
+    add_id_flags(g1, 'id(s) or title(s) of the game in the manifest to import', 'id(s) or title(s) of the game(s) in the manifest to NOT import')
+    add_tag_flags(g1)
 
 
     g1 = sp1.add_parser('backup', help='Perform an incremental backup to specified directory')
     g1.add_argument('src_dir', action='store', help='source directory containing gog items')
     g1.add_argument('dest_dir', action='store', help='destination directory to backup files to')
-    g5 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g5.add_argument('-ids', action='store', help='id(s) or title(s) of the game in the manifest to backup', nargs='*', default=[])
-    g5.add_argument('-skipids', action='store', help='id(s) or title(s) of the game(s) in the manifest to NOT backup', nargs='*', default=[])
-    gt = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    gt.add_argument('-tags', action='store', help='only the games with one of these tags of your GOG library (any of them); with -ids: the games in both', nargs='*', default=[])
-    gt.add_argument('-notags', action='store_true', help='only the games that have no tag at all in your GOG library (not together with -tags)')
-    g1.add_argument('-skiptags', action='store', help='skip the games with one of these tags of your GOG library', nargs='*', default=[])
-    g2 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g2.add_argument('-skipos', action='store', help='skip backup of game files for operating system(s)', nargs='*', default=[])
-    g2.add_argument('-os', action='store', help="backup game files only for operating system(s) (default: the operating system of this computer)", nargs='*', default=[])
-    g3 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g3.add_argument('-skiplang', action='store', help='skip backup of game files for language(s)', nargs='*', default=[])
-    g3.add_argument('-lang', action='store', help="backup game files only for language(s) (default: the language of your system, en if unknown)", nargs='*', default=[] )
+    add_id_flags(g1, 'id(s) or title(s) of the game in the manifest to backup', 'id(s) or title(s) of the game(s) in the manifest to NOT backup')
+    add_tag_flags(g1)
+    add_exclusive_list_flags(g1, ('-skipos', 'store', 'skip backup of game files for operating system(s)'), ('-os', 'store', "backup game files only for operating system(s) (default: the operating system of this computer)"))
+    add_exclusive_list_flags(g1, ('-skiplang', 'store', 'skip backup of game files for language(s)'), ('-lang', 'store', "backup game files only for language(s) (default: the language of your system, en if unknown)"))
     g4 = g1.add_mutually_exclusive_group()
     g4.add_argument('-skipextras', action='store_true', help='skip backup of any GOG extra files')
     g4.add_argument('-skipgames', action='store_true', help='skip backup of any GOG game files')
@@ -3956,21 +3944,12 @@ def build_parser():
     g2.add_argument('-delete', action='store_true', help='delete any files which fail integrity test')
     g2.add_argument('-noclean', action='store_true', help='leave any files which fail integrity test in place')
     g2.add_argument('-clean', action='store_true', help='(deprecated) This is now the default behaviour and this option is provided only to maintain backwards compatibility with existings scripts')
-    g3 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g3.add_argument('-ids', action='store', help='id(s) or title(s) of the game in the manifest to verify', nargs='*', default=[])
-    g3.add_argument('-skipids', action='store', help='id(s) or title(s) of the game[s] in the manifest to NOT verify', nargs='*', default=[])
-    gt = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    gt.add_argument('-tags', action='store', help='only the games with one of these tags of your GOG library (any of them); with -ids: the games in both', nargs='*', default=[])
-    gt.add_argument('-notags', action='store_true', help='only the games that have no tag at all in your GOG library (not together with -tags)')
-    g1.add_argument('-skiptags', action='store', help='skip the games with one of these tags of your GOG library', nargs='*', default=[])
+    g3 = add_id_flags(g1, 'id(s) or title(s) of the game in the manifest to verify', 'id(s) or title(s) of the game[s] in the manifest to NOT verify')
+    add_tag_flags(g1)
     g3.add_argument('-id', action='store', help='(deprecated) id or title of the game in the manifest to verify')
     g1.add_argument('-skipfiles', action='store', help='file name (or glob patterns) to NOT verify', nargs='*', default=[])
-    g4 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g4.add_argument('-skipos', action='store', help='skip verification of game files for operating system(s)', nargs='*', default=[])
-    g4.add_argument('-os', action='store', help="verify game files only for operating system(s) (default: the operating system of this computer)", nargs='*', default=[])
-    g5 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g5.add_argument('-skiplang', action='store', help='skip verification of game files for language(s)', nargs='*', default=[])
-    g5.add_argument('-lang', action='store', help="verify game files only for language(s) (default: the language of your system, en if unknown)", nargs='*', default=[])
+    add_exclusive_list_flags(g1, ('-skipos', 'store', 'skip verification of game files for operating system(s)'), ('-os', 'store', "verify game files only for operating system(s) (default: the operating system of this computer)"))
+    add_exclusive_list_flags(g1, ('-skiplang', 'store', 'skip verification of game files for language(s)'), ('-lang', 'store', "verify game files only for language(s) (default: the language of your system, en if unknown)"))
     g6 = g1.add_mutually_exclusive_group()
     g6.add_argument('-skipextras', action='store_true', help='skip verification of any GOG extra files')
     g6.add_argument('-skipgames', action='store_true', help='skip verification of any GOG game files')
@@ -3983,16 +3962,9 @@ def build_parser():
 
     g1 = sp1.add_parser('list', help='List the games in your manifest, or search them by words; shows the titles and ids to use with -ids')
     g1.add_argument('words', action='store', nargs='*', default=[], help='words to look for in the id, title and name of the games (all of them must be found, in any order); without words all games are listed. Put the words before the options: an option like -os takes everything after it as its values')
-    g4 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g4.add_argument('-skipos', action='store', help='leave out games that only have files for operating system(s)', nargs='*', default=[])
-    g4.add_argument('-os', action='store', help='only games that have files for operating system(s) (default: all)', nargs='*', default=[])
-    g5 = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    g5.add_argument('-skiplang', action='store', help='leave out games that only have files for language(s)', nargs='*', default=[])
-    g5.add_argument('-lang', action='store', help='only games that have files for language(s) (default: all)', nargs='*', default=[])
-    gt = g1.add_mutually_exclusive_group()  # below are mutually exclusive
-    gt.add_argument('-tags', action='store', help='only the games with one of these tags of your GOG library (any of them); movies with the tag are listed too', nargs='*', default=[])
-    gt.add_argument('-notags', action='store_true', help='only the games that have no tag at all in your GOG library (not together with -tags)')
-    g1.add_argument('-skiptags', action='store', help='leave out the games with one of these tags of your GOG library', nargs='*', default=[])
+    add_exclusive_list_flags(g1, ('-skipos', 'store', 'leave out games that only have files for operating system(s)'), ('-os', 'store', 'only games that have files for operating system(s) (default: all)'))
+    add_exclusive_list_flags(g1, ('-skiplang', 'store', 'leave out games that only have files for language(s)'), ('-lang', 'store', 'only games that have files for language(s) (default: all)'))
+    add_tag_flags(g1, tags_help='only the games with one of these tags of your GOG library (any of them); movies with the tag are listed too', skiptags_help='leave out the games with one of these tags of your GOG library')
     g1.add_argument('-format', action='store', choices=['table', 'ids'], default='table', help='table (default), or ids: only the title of each game, one per line, for scripts')
     add_common_flags(g1)
 
@@ -9031,9 +9003,8 @@ class Wakelock:
 
 
     def _get_inhibitor(self):
-        # Not used any more: the inhibitors of the session bus that were tried here first (GnomeSessionInhibitor; DBusSessionInhibitor for the Gnome power
-        # manager, org.gnome.PowerManager, and for the freedesktop power management, org.freedesktop.PowerManagement; the old call had a dot in front of that
-        # name). The classes are still defined below. Only the systemd inhibitor is tried now.
+        # The inhibitors of the session bus (the Gnome session manager, org.gnome.PowerManager and org.freedesktop.PowerManagement) are not used: only the
+        # systemd inhibitor is tried. Their classes are gone since 0.5.108 (they could never run: they called PyQt5.QtDbus, and there is only PyQt5.QtDBus); git has them.
 
         try:
             return DBusSystemInhibitor('org.freedesktop.login1','/org/freedesktop/login1','org.freedesktop.login1.Manager')
@@ -9103,47 +9074,6 @@ class DBusSystemInhibitor:
     def uninhibit(self):
         if (self.cookie is not None):
             pass #It's not possible to release this file handle in QtDBus (since the QDUnixFileDescriptor is a copy). The file handle is automatically released when the program exits.
-
-
-
-
-class DBusSessionInhibitor:
-    def __init__(self,name, path, interface, methods=["Inhibit", "UnInhibit"] ):
-        self.name = name
-        self.path = path
-        self.interface_name = interface
-        self.methods = methods
-        self.cookie = None
-        self.APPNAME = "GOGRepo Gamma"
-        self.REASON = "Using Internet and USB Connection"
-
-        bus = PyQt5.QtDBus.QDBusConnection.sessionBus()
-        self.iface = PyQt5.QtDBus.QDBusInterface(self.name,self.path,self.interface_name,bus)
-
-
-    def inhibit(self):
-        if self.cookie is None:
-            self.cookie = PyQt5.QtDbus.QDBusReply(self.iface.call(self.methods[0],self.APPNAME, self.REASON)).value()
-
-    def uninhibit(self):
-        if self.cookie is not None:
-            self.iface.call(self.methods[1],self.cookie)
-            self.cookie = None
-
-class GnomeSessionInhibitor(DBusSessionInhibitor):
-    TOPLEVEL_XID = 0
-    INHIBIT_SUSPEND = 4
-
-    def __init__(self):
-        DBusSessionInhibitor.__init__(self, 'org.gnome.SessionManager',
-                                '/org/gnome/SessionManager',
-                                "org.gnome.SessionManager",
-                                ["Inhibit", "Uninhibit"])
-
-    def inhibit(self):
-        if self.cookie is None:
-            self.cookie = PyQt5.QtDbus.QDBusReply(self.iface.call(self.methods[0],self.APPNAME,GnomeSessionInhibitor.TOPLEVEL_XID, self.REASON),GnomeSessionInhibitor.INHIBIT_SUSPEND).value()
-
 
 
 if __name__ == "__main__":
