@@ -74,6 +74,27 @@ class UpdateDefaultsTests(unittest.TestCase):
         self.assertIs(new.extras[0].prev_verified, False)
 
 
+class StrictForgetsTheVerificationTests(unittest.TestCase):
+    """With strict, a file without an md5 is not trusted to be the same file: its new item does not count as verified (entry 38). Without strict it does."""
+    def update(self, old, new, strict):
+        with mock.patch.object(g, 'info'):
+            g.handle_game_updates(old, new, strict, False, False)
+
+    def test_a_download_without_md5_is_not_verified_after_a_strict_update_and_is_after_a_plain_one(self):
+        for strict, expected in ((True, False), (False, True)):
+            with self.subTest(strict=strict):
+                new = game(downloads=[dl(md5=None)])
+                self.update(game(downloads=[dl(md5=None, prev_verified=True)]), new, strict)
+                self.assertIs(new.downloads[0].prev_verified, expected)
+
+    def test_an_extra_without_md5_is_not_verified_after_a_strict_update_and_is_after_a_plain_one(self):
+        for strict, expected in ((True, False), (False, True)):
+            with self.subTest(strict=strict):
+                new = game(extras=[extra_file(md5=None)])
+                self.update(game(extras=[extra_file(md5=None, prev_verified=True)]), new, strict)
+                self.assertIs(new.extras[0].prev_verified, expected)
+
+
 class QueueDefaultsTests(unittest.TestCase):
     """_queue_item_downloads: a file of the manifest that lacks force_change, updated and old_updated."""
     def test_the_three_are_given_their_defaults(self):

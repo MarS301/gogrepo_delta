@@ -8,6 +8,8 @@ shows. The other tests pin the rules. The help text of the options is not looked
 Found while writing this (changing main() in 170 ways and running these tests): in `import`, main() sets args.skipgames to False and then asks `if args.skipgames:`
 to set the three skip options, so that block can never run; D2 can remove it. `update` always passes lang_fallback=None, so that keyword cannot be seen there."""
 import argparse
+import contextlib
+import io
 import os
 import shutil
 import tempfile
@@ -232,7 +234,7 @@ class RuleTests(MainTestCase):
                 self.assertEqual(mocks[function].call_args[1]['lang_fallback'], expected)
 
     def test_import_has_no_skipgames_and_never_skips_extras(self):
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):      # the message of argparse is not wanted in the output of the tests
             g.process_argv(['gogrepo_delta.py', 'import', 'SRC', 'DEST', '-skipgames', '-nolog'])
         call, _ = self.call_of('import', SLOTS['import'][0] + ['-skipgalaxy', '-skipstandalone', '-skipshared'])
         self.assertEqual(call[4:5] + call[10:], [False, False])
