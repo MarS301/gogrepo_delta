@@ -332,6 +332,15 @@ class RuleTests(MainTestCase):
         self.assertEqual(status, 7)
         self.assertTrue(any('total time' in str(c) for c in mocks['info'].call_args_list))
 
+    def test_the_report_of_the_run_is_printed_at_the_end_also_when_the_tag_filter_ends_the_run_but_not_for_login(self):
+        for line, tags_apply in ((['export'], True), (SLOTS['download'][0] + ['-tags', 'a'], False), (SLOTS['download'][0] + ['-tags', 'a'], True)):
+            with self.subTest(line=line, tags_apply=tags_apply), mock.patch.object(g.run_report, 'log') as log:
+                self.run_main(line, tags_apply=tags_apply)
+                log.assert_called_once_with()
+        with mock.patch.object(g.run_report, 'log') as log:
+            self.run_main(['login', 'someone', 'secret'])
+            log.assert_not_called()
+
     def test_list_sends_the_messages_to_stderr_so_that_the_list_can_be_piped(self):
         with mock.patch.object(g.consoleHandler, 'setStream') as set_stream:
             self.run_main(['list'])

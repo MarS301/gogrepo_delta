@@ -40,7 +40,22 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
 
-## 0.5.108 - 08.12.2026 - the shared option groups of the commands are built by three helpers, and the unused Gnome inhibitor classes are gone
+## 0.5.109 - 10.12.2026 - main() shares its repeated conversions, and a block that could never run is gone
+
+Fourth step of the code-health list (D2 of the handover). No change of behaviour: the 18 tests of `tests/test_main_option_mapping.py` (added in 0.5.108, before this change) say which option reaches which argument of which command, and they pass unchanged.
+
+- **Changed (script): four helpers for what `main()` did several times.** `apply_id_option` (the deprecated `-id` is `-ids` with one item: the tag filter, `download` and `verify` had a copy each), `apply_skipgames` (`-skipgames` is the three skips together:
+  `download`, `verify` and `backup` had four lines each), `wait_if_asked` (`-wait`, in `update` and `download`) and `end_of_run` (the report of the run and the total time: at the end of `main()` and where an empty tag filter ends the run early).
+  `verify` gives `not args.skipmd5`, `not args.skipsize`, `not args.skipzip` and `not args.lowtmpspace` to `cmd_verify` directly instead of naming them first.
+- **Removed (script): a block of `import` that could never run.** `import` set `args.skipgames = False` and then asked `if args.skipgames:` to set the three skips; three of the 170 changes of `main()` that were tried for the tests of 0.5.108 lived in that block and nobody noticed,
+  which is how it was found. `import` has no `-skipextras` and no `-skipgames` (extras have no MD5s), so `cmd_import` now gets `False` for `skipextras` in the call, with a comment, instead of an attribute that was set to `False` one line before.
+- **Left alone:** `if not args.installers: args.installers = "standalone"` in `update`. `-installers` has the choices `standalone` and `both` and a default, so the line looks unreachable, but that is not proved for a value from the config file.
+- **Corrected:** the dates of 0.5.105 to 0.5.108 (they were 07.12.2026 and 08.12.2026, which were wrong).
+- **Size:** `gogrepo_delta.py` is 5 lines shorter (9,117 to 9,112): the four helpers cost about what they save. What is gained is one copy of each conversion and no dead block.
+- **Tests:** 1 more test in `tests/test_main_option_mapping.py` (the report of the run is printed at the end, also after an early end by the tag filter, and not for `login`). The helpers were changed in 10 ways to check the tests: all are caught (one was not, before this test).
+  The whole suite passes. Neither ruff nor mypy was run on this entry in the sandbox (no network).
+
+## 0.5.108 - 10.12.2026 - the shared option groups of the commands are built by three helpers, and the unused Gnome inhibitor classes are gone
 
 Third step of the code-health list (D8 of the handover), and the first one that changes the shape of the code. No change of behaviour: the command line is the same.
 
@@ -57,7 +72,7 @@ Third step of the code-health list (D8 of the handover), and the first one that 
 - **Tests:** 1 new file, `tests/test_parser_groups.py` (7 tests): which commands have which groups, which options exclude each other, what they take, the tag filter text that is the same in five commands, and the refusal of two options of a group. It passes on
   0.5.107 as well (the behaviour is old), and two mutations (a group that is no longer exclusive, an `extend` that became `store`) are caught. The whole suite passes. Neither ruff nor mypy was run on this entry in the sandbox (no network).
 
-## 0.5.107 - 07.12.2026 - the E findings of ruff that change nothing are fixed, and mypy runs through
+## 0.5.107 - 10.12.2026 - the E findings of ruff that change nothing are fixed, and mypy runs through
 
 Third step of the code-health list. `ruff check` with the rules E4 and E7 reported 354 findings in all; the ones that can be followed without a change of behaviour are fixed and now checked, the others are left out of the rules on purpose (see `pyproject.toml`).
 None is a change of behaviour.
@@ -73,7 +88,7 @@ None is a change of behaviour.
   functions without annotations, so a run without errors says little; `--check-untyped-defs` is the next step and is not set.
 - **Tests:** none new, as no behaviour changes; the whole suite passes. Neither ruff nor mypy could be run for this entry in the sandbox (no network).
 
-## 0.5.106 - 07.12.2026 - the commented-out code is gone, and ruff checks for it and for unused arguments
+## 0.5.106 - 10.12.2026 - the commented-out code is gone, and ruff checks for it and for unused arguments
 
 Second step of the code-health list. `ruff check --select ERA001,ARG` reported 51 findings in `gogrepo_delta.py` (47 of commented-out code, 4 of unused function arguments), none of commented-out code in the tests. None is a change of behaviour.
 
@@ -92,7 +107,7 @@ Second step of the code-health list. `ruff check --select ERA001,ARG` reported 5
 - **Added:** `ERA001` and `ARG` in the rules of `pyproject.toml`. The tests are not checked for unused arguments (`per-file-ignores`): the fakes and mocks must have the signature of what they replace, and about 230 findings there would only be churn.
 - **Tests:** none new, as no behaviour changes (the job `lint` is the guard); two existing tests changed (the calls of `_queue_item_downloads`). The findings were not re-checked with ruff in the sandbox (no network); the whole suite passes.
 
-## 0.5.105 - 07.12.2026 - ruff finds no unused names and no undefined names any more, and the CI runs it
+## 0.5.105 - 10.12.2026 - ruff finds no unused names and no undefined names any more, and the CI runs it
 
 First step of the code-health list: `ruff check` (without a config file) reported 52 findings in the script and the tests, all of them of the F rules. None is a change of behaviour. The new job `lint` of the CI workflow keeps it that way.
 
