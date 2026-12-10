@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.108'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.109'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -8842,6 +8842,34 @@ def cmd_selfupdate(check=True):  # noqa: ARG001
     else:
         info('this version is newer than the latest release (%s): a development version?' % shown)
 
+def apply_id_option(args):
+    """The deprecated -id (one game) is -ids with one item. Commands without -id are left alone."""
+    if getattr(args, 'id', None):
+        args.ids = [args.id]
+
+
+def apply_skipgames(args):
+    """-skipgames is -skipgalaxy, -skipstandalone and -skipshared together."""
+    if args.skipgames:
+        args.skipstandalone = args.skipgalaxy = args.skipshared = True
+
+
+def wait_if_asked(args):
+    """-wait: sleeps that many hours before the command starts."""
+    if args.wait > 0.0:
+        info('sleeping for %.2fhr...' % args.wait)
+        time.sleep(args.wait * 60 * 60)
+
+
+def end_of_run(stime):
+    """The end of a run that started at stime: the report of the run and the total time. Returns the exit status."""
+    etime = datetime.datetime.now()
+    run_report.log()
+    info('--')
+    info('total time: %s' % (etime - stime))
+    return run_report.exit_status()
+
+
 def main(args):
     """Run the command. Returns the exit status: 0, or 1 if something failed (see the summary at the end of the run)."""
     global MANIFEST_FORMAT, MANIFEST_USE_BACKUP
@@ -8853,14 +8881,9 @@ def main(args):
         consoleHandler.setStream(sys.stderr)    # the list itself goes to stdout, so it can be piped or redirected; messages to stderr
 
     if args.command in ('download', 'verify', 'import', 'backup') and (args.tags or args.skiptags or args.notags):
-        if getattr(args, 'id', None):
-            args.ids = [args.id]
+        apply_id_option(args)
         if not apply_tag_options(args):      # nothing to do, or no tag data: stop here, never fall through to 'all games'
-            etime = datetime.datetime.now()
-            run_report.log()
-            info('--')
-            info('total time: %s' % (etime - stime))
-            return run_report.exit_status()
+            return end_of_run(stime)
 
     if args.command == 'login':
         login_ok = cmd_login(args.username, args.password, browser=args.browser)
@@ -8870,57 +8893,33 @@ def main(args):
         if (not args.skipknown) and (not args.updateonly) and (not args.standard):
             if (args.ids):
                 args.full = True
-        if args.wait > 0.0:
-            info('sleeping for %.2fhr...' % args.wait)
-            time.sleep(args.wait * 60 * 60)
+        wait_if_asked(args)
         if not args.installers:
             args.installers = "standalone"
         cmd_update(args.os, args.lang, args.skipknown, args.updateonly, not args.full, args.ids, args.skipids,args.skiphidden,args.installers,args.resumemode,args.strictverify,args.strictdupe,args.lenientdownloadsupdate,args.strictextrasupdate,args.md5xmls,args.nochangelogs,args.diagnostic,lang_fallback=args.lang_fallback,tags=args.tags,skiptags=args.skiptags,movies=args.movies,moviequality=args.moviequality,notags=args.notags)
     elif args.command == 'download':
-        if (args.id):
-            args.ids = [args.id]
+        apply_id_option(args)
         apply_os_lang_defaults(args)
-        if args.skipgames:
-            args.skipstandalone = True
-            args.skipgalaxy = True
-            args.skipshared = True
-        if args.wait > 0.0:
-            info('sleeping for %.2fhr...' % args.wait)
-            time.sleep(args.wait * 60 * 60)
+        apply_skipgames(args)
+        wait_if_asked(args)
         if args.downloadlimit is not None:
             args.downloadlimit = args.downloadlimit*1024.0*1024.0 #Convert to Bytes
         cmd_download(args.savedir, args.skipextras, args.skipids, args.dryrun, args.ids,args.os,args.lang,args.skipgalaxy,args.skipstandalone,args.skipshared, args.skipfiles,args.covers,args.backgrounds,args.skippreallocation,not args.nocleanimages,args.downloadlimit,lang_fallback=args.lang_fallback,use_blake3=not args.noblake3)
     elif args.command == 'import':
-        args.skipgames = False
-        args.skipextras = False
         apply_os_lang_defaults(args)
-        if args.skipgames:
-            args.skipstandalone = True
-            args.skipgalaxy = True
-            args.skipshared = True
-        cmd_import(args.src_dir, args.dest_dir,args.os,args.lang,args.skipextras,args.skipids,args.ids,args.skipgalaxy,args.skipstandalone,args.skipshared,False,lang_fallback=args.lang_fallback)
+        # import has no -skipextras and no -skipgames: extras have no MD5s, so nothing could be skipped by them (False is the argument skipextras)
+        cmd_import(args.src_dir, args.dest_dir,args.os,args.lang,False,args.skipids,args.ids,args.skipgalaxy,args.skipstandalone,args.skipshared,False,lang_fallback=args.lang_fallback)
     elif args.command == 'verify':
         #Hardcode these as false since extras currently do not have MD5s as such skipgames would give nothing and skipextras would change nothing. The logic path and arguments are present in case this changes, though commented out in the case of arguments)
         if args.clean:
             warn("The -clean option is deprecated, as the default behaviour has been changed to clean files that fail the verification checks. -noclean now exists for leaving files in place. Please update your scripts accordingly. ")
-        if (args.id):
-            args.ids = [args.id]
+        apply_id_option(args)
         apply_os_lang_defaults(args)
-        if args.skipgames:
-            args.skipstandalone = True
-            args.skipgalaxy = True
-            args.skipshared = True
-        check_md5 = not args.skipmd5
-        check_filesize = not args.skipsize
-        check_zips = not args.skipzip
-        free_tmp_space = not args.lowtmpspace
-        cmd_verify(args.gamedir, args.skipextras,args.skipids,check_md5, check_filesize, check_zips, args.delete,not args.noclean,args.ids,  args.os, args.lang,args.skipgalaxy,args.skipstandalone,args.skipshared, args.skipfiles, args.forceverify,args.permissivechangeclear,args.highmemory,free_tmp_space,lang_fallback=args.lang_fallback,use_blake3=not args.noblake3)
+        apply_skipgames(args)
+        cmd_verify(args.gamedir, args.skipextras,args.skipids,not args.skipmd5, not args.skipsize, not args.skipzip, args.delete,not args.noclean,args.ids,  args.os, args.lang,args.skipgalaxy,args.skipstandalone,args.skipshared, args.skipfiles, args.forceverify,args.permissivechangeclear,args.highmemory,not args.lowtmpspace,lang_fallback=args.lang_fallback,use_blake3=not args.noblake3)
     elif args.command == 'backup':
         apply_os_lang_defaults(args)
-        if args.skipgames:
-            args.skipstandalone = True
-            args.skipgalaxy = True
-            args.skipshared = True
+        apply_skipgames(args)
         cmd_backup(args.src_dir, args.dest_dir,args.skipextras,args.os,args.lang,args.ids,args.skipids,args.skipgalaxy,args.skipstandalone,args.skipshared,lang_fallback=args.lang_fallback)
     elif args.command == 'clear_partial_downloads':
         warn("the command clear_partial_downloads is deprecated and will be removed; use: clean -partials")
@@ -8943,11 +8942,7 @@ def main(args):
     elif args.command == "diagnostics":
         cmd_output_diagnostic_data(args.verbose)
 
-    etime = datetime.datetime.now()
-    run_report.log()
-    info('--')
-    info('total time: %s' % (etime - stime))
-    return run_report.exit_status()
+    return end_of_run(stime)
 
 class Wakelock:
     #Mac Sleep support based on caffeine : https://github.com/jpn--/caffeine by Jeffrey Newman
