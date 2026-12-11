@@ -40,6 +40,22 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
 
+## 0.5.110 - 10.12.2026 - the defaults for the attributes of old manifest entries are one call each
+
+Fifth step of the code-health list (D1 of the handover). No change of behaviour. It was started by finding out which of the places concerned were looked at by no test (14 of 29, see 0.5.108: `tests/test_old_manifest_defaults.py`), and each of the 31 changed places was then
+checked by changing its default to a wrong value and running the tests that reach it: all are caught.
+
+- **Changed (script): 29 places that gave an item of an older manifest an attribute it lacks**, with `try: x.attr / except AttributeError: x.attr = default` (four lines each). 23 are `ensure_attribute(x, 'attr', default)` now (the function was already there and had five uses).
+  6 copy a value from the old entry onto the new item (`prev_verified`, `old_updated` and `force_change` of a download and of an extra in `handle_game_updates`): they are `new.attr = getattr(old, 'attr', default)`, because they must not give the old entry the attribute.
+  The comments of the four lines that had one stay.
+- **Changed (script): two places that were no probe at all.** `try: candidate.prev_verified = False` with `except AttributeError: pass` (the strict update of a file without md5, entry 38) is the assignment alone: setting an attribute of an `AttrDict` cannot raise `AttributeError`.
+- **Not changed on purpose.** The five places of `cmd_verify` (`galaxyDownloads`, `sharedDownloads`, `prev_verified`, `force_change`, `old_updated`) whose handler also marks the game as changed, so that the manifest is saved. The three in `cmd_import`, which set other values with
+  `setattr`. The serial checks in `handle_game_updates` and `_write_serial_file`, which ask something else.
+- **One difference by construction.** `ensure_attribute(item, 'folder_name', item.title)` looks at `item.title` also when `folder_name` exists; every item of a manifest has a title, and the whole suite passes.
+- **Size:** `gogrepo_delta.py` is 93 lines and 2,288 bytes smaller.
+- **Tests:** 2 more in `tests/test_old_manifest_defaults.py` (a strict update does not count a file without md5 as verified, a plain update does: downloads and extras; the extras were run by one test that did not look at the result), and the argparse message that
+  `tests/test_main_option_mapping.py` printed on purpose is no longer in the output of the tests. The whole suite passes. Neither ruff nor mypy was run on this entry in the sandbox (no network).
+
 ## 0.5.109 - 10.12.2026 - main() shares its repeated conversions, and a block that could never run is gone
 
 Fourth step of the code-health list (D2 of the handover). No change of behaviour: the 18 tests of `tests/test_main_option_mapping.py` (added in 0.5.108, before this change) say which option reaches which argument of which command, and they pass unchanged.

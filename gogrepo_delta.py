@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.109'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.110'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -1501,10 +1501,7 @@ def save_manifest(items,filepath=MANIFEST_FILENAME,update_md5_xml=False,delete_m
         all_items_by_title = {}
         # make convenient dict with title/dirname as key
         for item in items:
-            try:
-                _ = item.folder_name
-            except AttributeError:
-                item.folder_name = item.title
+            ensure_attribute(item, 'folder_name', item.title)
             all_items_by_title[item.folder_name] = item
 
         if os.path.isdir(MD5_DIR_NAME):
@@ -2455,23 +2452,11 @@ def _handle_game_renames_and_save(savedir, items, dryrun, manifest_items=None):
 
 
 def handle_game_updates(olditem, newitem,strict, update_downloads_strict, update_extras_strict):
-    try:
-        _ = olditem.galaxyDownloads
-    except AttributeError:
-        olditem.galaxyDownloads = []
+    ensure_attribute(olditem, 'galaxyDownloads', [])
 
-    try:
-        _ = olditem.sharedDownloads
-    except AttributeError:
-        olditem.sharedDownloads = []
-    try:
-        _ = olditem.folder_name
-    except AttributeError:
-        olditem.folder_name = olditem.title
-    try:
-        _ = newitem.folder_name
-    except AttributeError:
-        newitem.folder_name = newitem.title
+    ensure_attribute(olditem, 'sharedDownloads', [])
+    ensure_attribute(olditem, 'folder_name', olditem.title)
+    ensure_attribute(newitem, 'folder_name', newitem.title)
 
     if newitem.has_updates:
         info('  -> gog flagged this game as updated')
@@ -2521,28 +2506,13 @@ def handle_game_updates(olditem, newitem,strict, update_downloads_strict, update
                     candidate = AttrDict(**oldDownload.copy())
                     if strict:
                         candidate.blake3 = None    # entry 38: no md5 to confirm it is the same file, so the recorded BLAKE3 goes too
-                        try:
-                           candidate.prev_verified = False
-                        except AttributeError:
-                            pass
+                        candidate.prev_verified = False
         if candidate is not None:
-            try:
-                _ = candidate.unreleased
-            except AttributeError:
-                candidate.unreleased = False
-            try:
-                newDownload.prev_verified = candidate.prev_verified
-            except AttributeError:
-                newDownload.prev_verified = False
+            ensure_attribute(candidate, 'unreleased', False)
+            newDownload.prev_verified = getattr(candidate, 'prev_verified', False)
             newDownload.blake3 = getattr(candidate, 'blake3', None)    # entry 38: same content (md5/size/lang match), same BLAKE3
-            try:
-                newDownload.old_updated = candidate.old_updated #Propogate until actually updated.
-            except AttributeError:
-                newDownload.old_updated = None
-            try:
-                newDownload.force_change = candidate.force_change
-            except AttributeError:
-                newDownload.force_change = False #An entry lacking force_change will also lack old_updated so this gets handled later
+            newDownload.old_updated = getattr(candidate, 'old_updated', None)  #Propogate until actually updated.
+            newDownload.force_change = getattr(candidate, 'force_change', False)  #An entry lacking force_change will also lack old_updated so this gets handled later
 
             oldUpdateTime = None
             updateTime = None
@@ -2593,28 +2563,13 @@ def handle_game_updates(olditem, newitem,strict, update_downloads_strict, update
                     candidate = AttrDict(**oldExtra.copy())
                     if strict:
                         candidate.blake3 = None    # entry 38
-                        try:
-                            candidate.prev_verified = False
-                        except AttributeError:
-                            pass
+                        candidate.prev_verified = False
         if candidate is not None:
-            try:
-                _ = candidate.unreleased
-            except AttributeError:
-                candidate.unreleased = False
-            try:
-                newExtra.prev_verified = candidate.prev_verified
-            except AttributeError:
-                newExtra.prev_verified = False
+            ensure_attribute(candidate, 'unreleased', False)
+            newExtra.prev_verified = getattr(candidate, 'prev_verified', False)
             newExtra.blake3 = getattr(candidate, 'blake3', None)    # entry 38
-            try:
-                newExtra.force_change = candidate.force_change
-            except AttributeError:
-                newExtra.force_change = False #An entry lacking force_change will also lack old_updated so this gets handled later
-            try:
-                newExtra.old_updated = candidate.old_updated #Propogate until actually updated.
-            except AttributeError:
-                newExtra.old_updated = None
+            newExtra.force_change = getattr(candidate, 'force_change', False)  #An entry lacking force_change will also lack old_updated so this gets handled later
+            newExtra.old_updated = getattr(candidate, 'old_updated', None)  #Propogate until actually updated.
 
             oldUpdateTime = None
             updateTime = None
@@ -5758,20 +5713,11 @@ def cmd_import(src_dir, dest_dir,os_list,lang_list,skipextras,skipids,ids,skipga
         valid_langs.append(LANG_TABLE[lang])
 
     for game in gamesdb:
-        try:
-            _ = game.galaxyDownloads
-        except AttributeError:
-            game.galaxyDownloads = []
+        ensure_attribute(game, 'galaxyDownloads', [])
 
-        try:
-            _ = game.sharedDownloads
-        except AttributeError:
-            game.sharedDownloads = []
+        ensure_attribute(game, 'sharedDownloads', [])
 
-        try:
-            _ = game.folder_name
-        except AttributeError:
-            game.folder_name = game.title
+        ensure_attribute(game, 'folder_name', game.title)
 
         downloads = game.downloads
         galaxyDownloads = game.galaxyDownloads
@@ -6235,10 +6181,7 @@ def _index_items_by_title(all_items):
 
     # make convenient dict with title/dirname as key
     for item in all_items:
-        try:
-            _ = item.folder_name
-        except AttributeError:
-            item.folder_name = item.title
+        ensure_attribute(item, 'folder_name', item.title)
         all_items_by_title[item.folder_name] = item
     return all_items_by_title
 
@@ -6641,20 +6584,11 @@ def _queue_item_downloads(job, game_items, item_homedir, item_downloaddir, item_
         if game_item.name is None:
             continue  # no game name, usually due to 404 during file fetch
 
-        try:
-            _ = game_item.force_change
-        except AttributeError:
-            game_item.force_change = False
+        ensure_attribute(game_item, 'force_change', False)
 
-        try:
-            _ = game_item.updated
-        except AttributeError:
-            game_item.updated = None
+        ensure_attribute(game_item, 'updated', None)
 
-        try:
-            _ = game_item.old_updated
-        except AttributeError:
-            game_item.old_updated = None
+        ensure_attribute(game_item, 'old_updated', None)
 
         skipfile_skip = check_skip_file(game_item.name, skipfiles)
         if skipfile_skip:
@@ -7162,22 +7096,10 @@ def _finish_provisional_downloads(job):
         else:                                         # marked for change, but chunk by chunk it was already right: no transfer
             run_report.count('files verified in place (nothing downloaded)', 1, size)
         if writable_game_item is not None:
-            try:
-                _ = writable_game_item.force_change
-            except AttributeError:
-                writable_game_item.force_change = False
-            try:
-                _ = writable_game_item.updated
-            except AttributeError:
-                writable_game_item.updated = None
-            try:
-                _ = writable_game_item.old_updated
-            except AttributeError:
-                writable_game_item.old_updated = None
-            try:
-                _ = writable_game_item.prev_verified
-            except AttributeError:
-                writable_game_item.prev_verified = False
+            ensure_attribute(writable_game_item, 'force_change', False)
+            ensure_attribute(writable_game_item, 'updated', None)
+            ensure_attribute(writable_game_item, 'old_updated', None)
+            ensure_attribute(writable_game_item, 'prev_verified', False)
 
 
             if writable_game_item.force_change:
@@ -7706,24 +7628,15 @@ def cmd_backup(src_dir, dest_dir,skipextras,os_list,lang_list,ids,skipids,skipga
     skipped_ids = resolve_ids_and_report(gamesdb, skipids, '-skipids') if skipids else set()   # ... and -skipids
 
     for game in gamesdb:
-        try:
-            _ = game.folder_name
-        except AttributeError:
-            game.folder_name = game.title
+        ensure_attribute(game, 'folder_name', game.title)
 
     info('finding all known files in the manifest')
     for game in sorted(gamesdb, key=lambda g: g.folder_name):
         touched = False
 
-        try:
-            _ = game.galaxyDownloads
-        except AttributeError:
-            game.galaxyDownloads = []
+        ensure_attribute(game, 'galaxyDownloads', [])
 
-        try:
-            _ = game.sharedDownloads
-        except AttributeError:
-            game.sharedDownloads = []
+        ensure_attribute(game, 'sharedDownloads', [])
 
 
         if skipextras:
@@ -7831,10 +7744,7 @@ def cmd_verify(gamedir, skipextras, skipids,  check_md5, check_filesize, check_z
     items = load_manifest(require_existing=True)
 
     for item in items:
-        try:
-            _ = item.folder_name
-        except AttributeError:
-            item.folder_name = item.title
+        ensure_attribute(item, 'folder_name', item.title)
 
     games_to_check_base = sorted(items, key=lambda g: g.folder_name)
 
@@ -7935,10 +7845,7 @@ def cmd_verify(gamedir, skipextras, skipids,  check_md5, check_filesize, check_z
                 itm.prev_verified = False
                 game_changed = True
 
-            try:
-                _ = itm.unreleased
-            except AttributeError:
-                itm.unreleased = False
+            ensure_attribute(itm, 'unreleased', False)
 
             if itm.unreleased:
                 continue
