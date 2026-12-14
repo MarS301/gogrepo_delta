@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.110'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.112'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -28,6 +28,7 @@ import unicodedata
 import ast
 import tempfile
 import tokenize
+from types import SimpleNamespace
 import difflib
 import os
 import stat
@@ -5041,43 +5042,11 @@ def warn_if_update_narrows_manifest(gamesdb, os_list, lang_list, lang_fallback, 
          '(-os, -lang), or put them into the config file.')
 
 
-def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,skipHidden,installers,resumemode,strict,strictDupe,strictDownloadsUpdate,strictExtrasUpdate,md5xmls,noChangeLogs,diagnostic,lang_fallback=None,tags=None,skiptags=None,movies=False,moviequality='best',notags=False):
-    media_type = GOG_MEDIA_TYPE_GAME
-    quality_tokens = parse_movie_quality(moviequality)
-    tags, skiptags = list(tags or []), list(skiptags or [])    # entry 39: -tags / -skiptags (names of the tags of your GOG library)
-    tag_wanted, tag_unwanted = tag_keys(tags), tag_keys(skiptags)
-    tag_filter = bool(tags or skiptags or notags)
-    known_tag_keys, tags_refreshed, pages_complete, tag_skipped_count = set(), 0, False, 0
-    items = []
-    known_ids = []
-    known_titles = []
-    i = 0
-
-    api_url  = GOG_ACCOUNT_URL
-    api_url += "/getFilteredProducts"
-
-
-    gamesdb = load_manifest()
-    migrated_names = migrate_unsafe_file_names(gamesdb)
-    if migrated_names:
-        info('%d file name(s) in the manifest were not portable and got a portable name; the files are renamed by the next download, verify or clean' % migrated_names)
-        run_report.count('file names made portable', migrated_names)
-        save_manifest(gamesdb)
-    save_partial = partial
-    save_skipknown = skipknown
-    save_updateonly = updateonly
-
-    if not gamesdb and not skipknown and not updateonly:
-        partial = False
-
-    if partial:
-        skipknown = True
-        updateonly = True
-
-    updateSession = makeGOGSession()
-
+def _load_resume_state(resumemode):
+    """The resume manifest of an update that was interrupted, if there is one. Returns the failure counts that it keeps, the games that are still to do (None when there is nothing to resume), whether to resume, and the properties of the interrupted run."""
     failure_counts = {}     # game id (as text: the manifest is JSON) -> how many times in a row its details could not be fetched; kept in the resume
                             # manifest, also when it is complete
+    resumeprops = None                         # only made when there is a resume file; only read when needresume
     resumedb = load_resume_manifest()           # [] if there is no resume file; a file that cannot be used stops the run (with a message)
     if not resumedb:
         resumedb = None
@@ -5112,66 +5081,413 @@ def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,
                     elif (inp in ["A","a"]):
                         warn("Aborting")
                         sys.exit()
+    return failure_counts, resumedb, needresume, resumeprops
+
+
+def _fill_game_from_details(item, item_json_data, settings):
+    """Puts what GOG sent about one game (cover, serial code, forum link, changelog, messages, and every other key of the details) into the entry of the game. The downloads, extras and DLCs are not touched here."""
+    item.bg_url = item_json_data['backgroundImage']
+    item.bg_urls = AttrDict()
+    item.bg_urls_complete = True
+    if urlparse(item.bg_url).path != "":
+        item.bg_urls[item.long_title] = item.bg_url
+    item.serial = item_json_data['cdKey']
+    if (not(item.serial.isprintable())): #Probably encoded in UTF-16
+        pserial = item.serial
+        if (len(pserial) % 2): #0dd
+            pserial=pserial+"\x00"
+        pserial = bytes(pserial,"UTF-8")
+        pserial = pserial.decode("UTF-16")
+        if pserial.isprintable():
+            item.serial = pserial
+        else:
+            warn('Game serial code is unprintable, storing raw')
+    item.serials = AttrDict()
+    if item.serial != '':
+        item.serials[item.long_title] = item.serial
+    item.used_titles = [item.long_title]
+    item.forum_url = item_json_data['forumLink']
+    if (settings.noChangeLogs):
+        item_json_data['changelog'] = '' #Doing it this way prevents it getting stored as Detailed GOG Data later (which causes problems because it then lacks the changelog_end demarcation and becomes almost impossible to parse)
+    item.changelog = item_json_data['changelog']
+    item.changelog_end = None
+    item.release_timestamp = item_json_data['releaseTimestamp']
+    item.gog_messages = item_json_data['messages']
+    item.downloads = []
+    item.galaxyDownloads = []
+    item.sharedDownloads = []
+    item.extras = []
+    item.detailed_gog_data = AttrDict()
+    for key in item_json_data:
+        if key not in ["downloads","extras","galaxyDownloads","dlcs"]: #DLCS lose some info in processing, need to fix that when extending.  #This data is going to be stored after filtering (#Consider storing languages / OSes in case new ones are added)
+            try:
+                tmp_contents = item[key]
+                if tmp_contents != item_json_data[key]:
+                    debug("Detailed GOG Data Key, %s , for item clashes with Item Data Key attempting to store detailed info in secondary dict" % key)
+                    try:
+                        tmp_contents = item.gog_data[key]
+                        if tmp_contents != item_json_data[key]:
+                            debug("GOG Data Key, %s  ,for item clashes with Item Secondary Data Key storing detailed info in tertiary dict" % key)
+                            item.detailed_gog_data[key] = item_json_data[key]
+                    except Exception:
+                        item.gog_data[key] = item_json_data[key]
+            except Exception:
+                item[key] = item_json_data[key]
+
+
+def _fill_game_files_from_details(item, item_json_data, dl_langs, dl_os, dl_fallback, is_movie, settings, updateSession):
+    """Puts the downloads, the Galaxy downloads, the extras and the DLCs that GOG sent into the entry of the game: only the languages and operating systems that were asked for, without doubles, and the files that the standalone and the Galaxy installer share apart (a movie keeps all its downloads)."""
+    product_api_context = AttrDict(product_id=item.id, download_links=None)
+    downloads_dict = dict(item_json_data['downloads'])
+    available_langs = list(downloads_dict.keys())
+    available_os_types = dict()
+    for available_lang in available_langs:
+            available_os_types[available_lang] =  list(downloads_dict[available_lang].keys())
+    item.available_langs = AttrDict()
+    item.available_langs[item.long_title] = available_langs
+    item.available_os_types = AttrDict()
+    item.available_os_types[item.long_title] = available_os_types
+    filter_downloads(item.downloads, item_json_data['downloads'], dl_langs, dl_os,settings.md5xmls,updateSession,product_api_context,settings.diagnostic,dl_fallback)
+    filter_downloads(item.galaxyDownloads, item_json_data['galaxyDownloads'], dl_langs, dl_os,settings.md5xmls,updateSession,product_api_context,settings.diagnostic,dl_fallback)
+    filter_extras(item.extras, item_json_data['extras'],settings.md5xmls,updateSession,product_api_context,settings.diagnostic)
+    filter_dlcs(item, item_json_data['dlcs'], dl_langs, dl_os,settings.md5xmls,updateSession,product_api_context,settings.diagnostic,dl_fallback)
+
+
+    #Indepent Deduplication to make sure there are no doubles within galaxyDownloads or downloads to avoid weird stuff with the comprehention.
+    item.downloads = deDuplicateList(merge_language_duplicates(item.downloads,settings.strictDupe),{},settings.strictDupe)
+    item.galaxyDownloads = deDuplicateList(merge_language_duplicates(item.galaxyDownloads,settings.strictDupe),{},settings.strictDupe)
+
+    item.sharedDownloads = share_equal_entries(item.downloads, item.galaxyDownloads)
+    if (settings.installers=='galaxy' and not is_movie):
+        item.downloads = []
+    else:
+        item.downloads = [x for x in item.downloads if not any(same_file_entry(x, shared) for shared in item.sharedDownloads)]
+    if (settings.installers=='standalone'):
+        item.galaxyDownloads = []
+    else:
+        item.galaxyDownloads = [x for x in item.galaxyDownloads if not any(same_file_entry(x, shared) for shared in item.sharedDownloads)]
+
+    existingItems = {}
+    item.downloads = deDuplicateList(item.downloads,existingItems,settings.strictDupe)
+    item.galaxyDownloads = deDuplicateList(item.galaxyDownloads,existingItems,settings.strictDupe)
+    item.sharedDownloads = deDuplicateList(item.sharedDownloads,existingItems,settings.strictDupe)
+    item.extras = deDuplicateList(item.extras,existingItems,settings.strictDupe)
+
+
+def _update_one_game(item, i, settings, gamesdb, updateSession, failure_counts, resumedb, resumedbInitLength, items_count, print_padding):
+    """Fetches the details of one game from GOG and brings its entry in the manifest up to date, then takes it off the resume manifest (or, when it cannot be fetched, counts the failure). Returns the number of the game in this run."""
+    api_url  = GOG_ACCOUNT_URL
+    api_url += ("/movieDetails/{}.json" if media_of(item) == GOG_MEDIA_TYPE_MOVIE else "/gameDetails/{}.json").format(item.id)
+
+
+
+    i += 1
+    info("(%*d / %d) fetching game details for %s..." % (print_padding, i, items_count, item.title))
+
+    processed_successfully = False
+    try:
+        response = request(updateSession,api_url)
+
+        item_json_data = response.json()
+        is_movie = media_of(item) == GOG_MEDIA_TYPE_MOVIE
+        if is_movie:        # a movie's downloads are a flat list: make them look like a game's, with the wanted language and qualities only
+            item_json_data['downloads'], movie_lang_list = prepare_movie_downloads(item_json_data.get('downloads'), settings.lang_list, settings.quality_tokens, item.long_title)
+        dl_langs, dl_os, dl_fallback = (movie_lang_list, [MOVIE_OS_TYPE], None) if is_movie else (settings.lang_list, settings.os_list, settings.lang_fallback)
+
+        _fill_game_from_details(item, item_json_data, settings)
+        # parse json data for downloads/extras/dlcs
+        _fill_game_files_from_details(item, item_json_data, dl_langs, dl_os, dl_fallback, is_movie, settings, updateSession)
+
+        # update gamesdb with new item
+        item_idx = item_checkdb(item.id, gamesdb)
+        if item_idx is not None:
+            handle_game_updates(gamesdb[item_idx], item,settings.strict, settings.strictDownloadsUpdate, settings.strictExtrasUpdate)
+            gamesdb[item_idx] = item
+            run_report.count('known games re-checked')
+        else:
+            gamesdb.append(item)
+            run_report.count('new games added')
+        processed_successfully = True
+        failure_counts.pop(str(item.id), None)  # it works now: the count of failures in a row starts again
+    except Exception as e:
+        warn("The handled exception was:")
+        log_exception('error')
+        warn("End exception report.")
+        run_report.fail(str(getattr(item, 'title', item)), "could not be fetched or processed: %s: %s" % (type(e).__name__, e))
+        failure_counts[str(item.id)] = failure_counts.get(str(item.id), 0) + 1
+    # Keep failed games in the resume manifest. They can then be retried
+    # on the next invocation instead of silently being marked complete.
+    # Not for ever: after RESUME_RETRY_COUNT retries a game is given up. Otherwise a game whose details can never be fetched would
+    # stay in the resume manifest for ever, and every update would only resume it and never get to the update that was asked for.
+    if not processed_successfully and failure_counts[str(item.id)] > RESUME_RETRY_COUNT:
+        warn("giving up on '%s' (id %s) for now: its details could not be fetched %d time%s in a row. It is no longer kept in the resume "
+             "manifest, so it does not hold back the next update; every update that includes it still tries it once and reports the "
+             "failure again, until it works." % (getattr(item, 'title', item), item.id, failure_counts[str(item.id)],
+                                                 '' if failure_counts[str(item.id)] == 1 else 's'))
+        processed_successfully = True           # not a success: it only leaves the list of pending games (run_report.fail has been called)
+    if processed_successfully:
+        resumedb.remove(item)
+    # Refactoring: this used to save after EVERY game in the default (-standard/-updateonly/-skipknown)
+    # modes. Every save re-formats the whole manifest, which takes seconds on a large library and is far
+    # more than fetching one game's details, so all modes now save every RESUME_SAVE_THRESHOLD games.
+    # Manifest and resume manifest are always saved together, so an interrupted run resumes cleanly.
+    if (resumedbInitLength - len(resumedb)) % RESUME_SAVE_THRESHOLD == 0:
+        save_manifest(gamesdb)
+        save_resume_manifest(resumedb)
+    return i
+
+
+def _game_from_product(item_json_data, media_type, tag_map, known_by_id, tags_refreshed):
+    """The entry of the account's product list (what GOG sends for one game or movie) as a game of the manifest: the title, the folder, the tags and the rest of what GOG sent. Returns the game and how many games got new tags so far."""
+    item = AttrDict()
+    item.id = item_json_data['id']
+    item.title = item_json_data['slug']
+    item.folder_name = _game_folder_name(item_json_data['slug'], MOVIE_FOLDER_SUFFIX if media_type == GOG_MEDIA_TYPE_MOVIE else '')
+    item.long_title = item_json_data['title']
+
+    item.genre = item_json_data['category']
+    item.image_url = item_json_data['image']
+    item.store_url = item_json_data['url']
+    item.media_type = media_type
+    item.rating = item_json_data['rating']
+    item.has_updates = bool(item_json_data['updates'])
+    item.old_title = None
+    #mirror these so they appear at the top of the json entry
+    item._title_mirror =  item.title
+    item._long_title_mirror = item.long_title
+    item._id_mirror =  item.id
+
+
+    # entry 39: the tag names of this game; the manifest entry of a game that is not fetched again gets them too
+    item.tag_names = product_tag_names(item_json_data, tag_map)
+    known_game = known_by_id.get(item.id)
+    if known_game is not None and getattr(known_game, 'tag_names', None) != item.tag_names:
+        known_game.tag_names = list(item.tag_names)
+        tags_refreshed += 1
+
+    item.gog_data = AttrDict()
+    for key in item_json_data:
+        try:
+            tmp_contents = item[key]
+            if tmp_contents != item_json_data[key]:
+                debug("GOG Data Key, %s , for item clashes with Item Data Key storing detailed info in secondary dict" % key)
+                item.gog_data[key] = item_json_data[key]
+        except Exception:
+            item[key] = item_json_data[key]
+    return item, tags_refreshed
+
+
+def _select_product(item, done, skipids, ids, tag_wanted, tag_unwanted, notags, known_ids, items, tag_skipped_count, settings):
+    """Decides whether a game of the product list is wanted by this update (-ids, -skipids, the tag options, -partial) and, if so, adds it to the games to fetch. Returns done (every game that was asked for is found) and the number of games that -skiptags left out."""
+    if not done:
+        if item.title not in skipids and str(item.id) not in skipids:
+            if ids:
+                if (item.title  in ids or str(item.id) in ids):  # support by game title or gog id
+                    info('scanning found "{}" in product data!'.format(item.title))
+                    try:
+                        ids.remove(item.title)
+                    except ValueError:
+                        try:
+                            ids.remove(str(item.id))
+                        except ValueError:
+                            warn("Somehow we have matched an unspecified ID. Huh ?")
+                    if not ids:
+                        done = True
+                else:
+                    return done, tag_skipped_count
+
+
+            if tag_wanted and not game_has_any_tag(item, tag_wanted):
+                return done, tag_skipped_count                # not one of the tagged games
+            if notags and game_tag_names(item):
+                return done, tag_skipped_count                # -notags: this game has a tag (item.tag_names is what GOG sent just now)
+            if tag_unwanted and game_has_any_tag(item, tag_unwanted):
+                info('skipping "{}" (has a tag from -skiptags)'.format(item.title))
+                tag_skipped_count += 1
+                return done, tag_skipped_count
+            if (not settings.partial) or (settings.updateonly and item.has_updates) or (settings.skipknown and item.id not in known_ids):
+                 items.append(item)
+        else:
+            info('skipping "{}" found in product data!'.format(item.title))
+    return done, tag_skipped_count
+
+
+def _take_over_the_settings_of_the_interrupted_run(settings, resumeprops):
+    """Replaces the settings of this update by those of the interrupted one that is resumed (what it was asked to do; an old resume file without a setting gets the default)."""
+    settings.os_list = resumeprops['os_list']
+    settings.lang_list = resumeprops['lang_list']
+    settings.lang_fallback = resumeprops.get('lang_fallback')   # old resume files have none: strict, as before
+    settings.installers = resumeprops['installers']
+    settings.strict = resumeprops['strict']
+    try:
+        settings.partial = resumeprops['partial']
+    except KeyError:
+        pass
+    try:
+        settings.skipknown = resumeprops['skipknown']
+    except KeyError:
+        pass
+    try:
+        settings.updateonly = resumeprops['updateonly']
+    except KeyError:
+        pass
+    try:
+        settings.strictDupe = resumeprops['strictDupe']
+    except KeyError:
+        settings.strictDupe = True
+    try:
+       settings.strictDownloadsUpdate = resumeprops['strictDownloadsUpdate']
+    except KeyError:
+        settings.strictDownloadsUpdate = True
+    try:
+        settings.strictExtrasUpdate = resumeprops['strictExtrasUpdate']
+    except KeyError:
+        settings.strictExtrasUpdate = False
+    try:
+       settings.md5xmls = resumeprops['md5xmls']
+    except KeyError:
+        settings.md5xmls = True
+    settings.movies = resumeprops.get('movies', False)                     # old resume files: no movies
+    settings.moviequality = resumeprops.get('moviequality', 'best')
+    settings.quality_tokens = parse_movie_quality(settings.moviequality)
+    try:
+        settings.noChangeLogs = resumeprops['noChangeLogs']
+    except KeyError:
+        settings.noChangeLogs = False
+    try:
+        settings.diagnostic = resumeprops['diagnostic']
+    except KeyError:
+        settings.diagnostic = False
+
+
+def _remove_games_that_left_the_shelf(items, known_ids, skipids, gamesdb, idsOriginal, tag_filter, settings):
+    """A full update (no -ids, no tags, not -updateonly, not -skipknown) takes the games out of the manifest that are no longer in the product list of the account (movies too, if -movies was given)."""
+    if not idsOriginal and not tag_filter and not settings.updateonly and not settings.skipknown:     # a run limited by -ids or tags never removes games
+        validIDs = [item.id for item in items]
+        left_alone = [] if settings.movies else [game.id for game in gamesdb if media_of(game) == GOG_MEDIA_TYPE_MOVIE]     # not looked at, so not removed
+        if left_alone:
+            info('%d movie(s) in the manifest are left as they are: this update is without -movies' % len(left_alone))
+        invalidItems = [itemID for itemID in known_ids if itemID not in validIDs and str(itemID) not in skipids and itemID not in left_alone]
+        if len(invalidItems) != 0:
+            warn('old games in manifest. Removing ...')
+            for item in invalidItems:
+                warn('Removing id "{}" from manifest'.format(item))
+                item_idx = item_checkdb(item, gamesdb)
+                if item_idx is not None:
+                    del gamesdb[item_idx]
+
+
+def _remove_asked_for_games_that_left_the_shelf(ids, known_ids, known_titles, gamesdb, settings):
+    """The games that -ids named, that are in the manifest and not in the product list any more, are taken out of the manifest, with a warning."""
+    if ids and not settings.updateonly and not settings.skipknown:
+        invalidTitles = [id for id in ids if id in known_titles]
+        invalidIDs = [int(id) for id in ids if is_numeric_id(id) and int(id) in known_ids]
+        invalids = invalidIDs + invalidTitles
+        if invalids:
+            formattedInvalids =  ', '.join(map(str, invalids))
+            warn(' id(s) from {%s} were in your manifest but not in your product data ' % formattedInvalids)
+            titlesToIDs = [(game.id,game.title) for game in gamesdb if game.title in invalidTitles]
+            for invalidID in invalidIDs:
+                warn('Removing id "{}" from manifest'.format(invalidID))
+                item_idx = item_checkdb(invalidID, gamesdb)
+                if item_idx is not None:
+                    del gamesdb[item_idx]
+            for invalidID,invalidTitle in titlesToIDs:
+                warn('Removing id "{}" from manifest'.format(invalidTitle))
+                item_idx = item_checkdb(invalidID, gamesdb)
+                if item_idx is not None:
+                    del gamesdb[item_idx]
+            save_manifest(gamesdb)
+
+
+def _say_that_there_is_nothing_to_do(settings, idsOriginal):
+    """The warning that an update with these options found nothing to fetch (the update itself returns after it)."""
+    if settings.partial:
+        warn('no new game or updates found.')
+    elif settings.updateonly:
+        warn('no new game updates found.')
+    elif settings.skipknown:
+        warn('no new games found.')
+    else:
+        warn('nothing to do')
+    if idsOriginal:
+        formattedIds =  ', '.join(map(str, idsOriginal))
+        warn('with id(s) from {%s}' % formattedIds)
+
+
+def _give_games_with_the_same_title_their_own_folders(gamesdb):
+    """Games that have the same title get their id added to the folder name, so that they do not share a folder."""
+    global_dupes = []
+    sorted_gamesdb =  sorted(gamesdb, key = lambda game : game.title)
+    for game in sorted_gamesdb:
+        if game not in global_dupes:
+            index = sorted_gamesdb.index(game)
+            dupes = [game]
+            while (len(sorted_gamesdb)-1 >= index+1 and sorted_gamesdb[index+1].title == game.title):
+                dupes.append(sorted_gamesdb[index+1])
+                index = index + 1
+            if len(dupes) > 1:
+                global_dupes.extend(dupes)
+
+    for dupe in global_dupes:
+        dupe.folder_name = _game_folder_name(dupe.title, "_" + str(dupe.id))
+
+
+def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,skipHidden,installers,resumemode,strict,strictDupe,strictDownloadsUpdate,strictExtrasUpdate,md5xmls,noChangeLogs,diagnostic,lang_fallback=None,tags=None,skiptags=None,movies=False,moviequality='best',notags=False):
+    media_type = GOG_MEDIA_TYPE_GAME
+    quality_tokens = parse_movie_quality(moviequality)
+    tags, skiptags = list(tags or []), list(skiptags or [])    # entry 39: -tags / -skiptags (names of the tags of your GOG library)
+    tag_wanted, tag_unwanted = tag_keys(tags), tag_keys(skiptags)
+    tag_filter = bool(tags or skiptags or notags)
+    known_tag_keys, tags_refreshed, pages_complete, tag_skipped_count = set(), 0, False, 0
+    items = []
+    known_ids = []
+    known_titles = []
+    i = 0
+
+    api_url  = GOG_ACCOUNT_URL
+    api_url += "/getFilteredProducts"
+
+
+    gamesdb = load_manifest()
+    migrated_names = migrate_unsafe_file_names(gamesdb)
+    if migrated_names:
+        info('%d file name(s) in the manifest were not portable and got a portable name; the files are renamed by the next download, verify or clean' % migrated_names)
+        run_report.count('file names made portable', migrated_names)
+        save_manifest(gamesdb)
+    save_partial = partial
+    save_skipknown = skipknown
+    save_updateonly = updateonly
+
+    if not gamesdb and not skipknown and not updateonly:
+        partial = False
+
+    if partial:
+        skipknown = True
+        updateonly = True
+
+    settings = SimpleNamespace(os_list=os_list, lang_list=lang_list, lang_fallback=lang_fallback, installers=installers, strict=strict, strictDupe=strictDupe, strictDownloadsUpdate=strictDownloadsUpdate, strictExtrasUpdate=strictExtrasUpdate, md5xmls=md5xmls, noChangeLogs=noChangeLogs, diagnostic=diagnostic, movies=movies, moviequality=moviequality, quality_tokens=quality_tokens, partial=partial, skipknown=skipknown, updateonly=updateonly)      # what this run does; a run that resumes an interrupted one replaces most of it
+
+    updateSession = makeGOGSession()
+
+    failure_counts, resumedb, needresume, resumeprops = _load_resume_state(resumemode)
 
     if (needresume):
         info('incomplete update detected, resuming...')
-        save_os_list = os_list
-        os_list = resumeprops['os_list']
-        save_lang_list = lang_list
-        lang_list = resumeprops['lang_list']
-        save_lang_fallback = lang_fallback
-        lang_fallback = resumeprops.get('lang_fallback')   # old resume files have none: strict, as before
-        save_installers = installers
-        installers = resumeprops['installers']
-        save_strict = strict
-        strict = resumeprops['strict']
-        save_strictDupe = strictDupe
-        save_strictDownloadsUpdate = strictDownloadsUpdate
-        save_strictExtrasUpdate = strictExtrasUpdate
-        save_md5xmls = md5xmls
-        save_noChangeLogs = noChangeLogs
-        save_diagnostic = diagnostic
-        save_movies = movies                    # the request of this run; the resume pass below uses what the interrupted run saved
-        save_moviequality = moviequality
-        try:
-            partial = resumeprops['partial']
-        except KeyError:
-            pass
-        try:
-            skipknown = resumeprops['skipknown']
-        except KeyError:
-            pass
-        try:
-            updateonly = resumeprops['updateonly']
-        except KeyError:
-            pass
-        try:
-            strictDupe = resumeprops['strictDupe']
-        except KeyError:
-            strictDupe = True
-        try:
-           strictDownloadsUpdate = resumeprops['strictDownloadsUpdate']
-        except KeyError:
-            strictDownloadsUpdate = True
-        try:
-            strictExtrasUpdate = resumeprops['strictExtrasUpdate']
-        except KeyError:
-            strictExtrasUpdate = False
-        try:
-           md5xmls = resumeprops['md5xmls']
-        except KeyError:
-            md5xmls = True
-        movies = resumeprops.get('movies', False)                     # old resume files: no movies
-        moviequality = resumeprops.get('moviequality', 'best')
-        quality_tokens = parse_movie_quality(moviequality)
-        try:
-            noChangeLogs = resumeprops['noChangeLogs']
-        except KeyError:
-            noChangeLogs = False
-        try:
-            diagnostic = resumeprops['diagnostic']
-        except KeyError:
-            diagnostic = False
+        save_os_list = settings.os_list
+        save_lang_list = settings.lang_list
+        save_lang_fallback = settings.lang_fallback
+        save_installers = settings.installers
+        save_strict = settings.strict
+        save_strictDupe = settings.strictDupe
+        save_strictDownloadsUpdate = settings.strictDownloadsUpdate
+        save_strictExtrasUpdate = settings.strictExtrasUpdate
+        save_md5xmls = settings.md5xmls
+        save_noChangeLogs = settings.noChangeLogs
+        save_diagnostic = settings.diagnostic
+        save_movies = settings.movies                    # the request of this run; the resume pass below uses what the interrupted run saved
+        save_moviequality = settings.moviequality
+        _take_over_the_settings_of_the_interrupted_run(settings, resumeprops)
 
         items = resumedb
         items_count = len(items)
@@ -5194,11 +5510,11 @@ def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,
                 if guess.selected is not None and not ids:
                     narrow_ids = [str(game_id) for game_id in guess.selected] or ids
                 narrow_skipids = list(skipids) + [str(game_id) for game_id in guess.skipped]
-        warn_if_update_narrows_manifest(gamesdb, os_list, lang_list, lang_fallback, narrow_ids, narrow_skipids, partial)
+        warn_if_update_narrows_manifest(gamesdb, settings.os_list, settings.lang_list, settings.lang_fallback, narrow_ids, narrow_skipids, settings.partial)
         known_by_id = dict((game.id, game) for game in gamesdb)
 
         # Fetch shelf data: the games, and with -movies the movies after them
-        media_types = [GOG_MEDIA_TYPE_GAME] + ([GOG_MEDIA_TYPE_MOVIE] if movies else [])
+        media_types = [GOG_MEDIA_TYPE_GAME] + ([GOG_MEDIA_TYPE_MOVIE] if settings.movies else [])
         all_pages_complete = True
         for media_type in media_types:
             if media_type == GOG_MEDIA_TYPE_MOVIE and idsOriginal and not ids:
@@ -5227,73 +5543,10 @@ def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,
                     if skipHidden and (item_json_data.get('isHidden', False) is True):
                         continue
 
-                    item = AttrDict()
-                    item.id = item_json_data['id']
-                    item.title = item_json_data['slug']
-                    item.folder_name = _game_folder_name(item_json_data['slug'], MOVIE_FOLDER_SUFFIX if media_type == GOG_MEDIA_TYPE_MOVIE else '')
-                    item.long_title = item_json_data['title']
-
-                    item.genre = item_json_data['category']
-                    item.image_url = item_json_data['image']
-                    item.store_url = item_json_data['url']
-                    item.media_type = media_type
-                    item.rating = item_json_data['rating']
-                    item.has_updates = bool(item_json_data['updates'])
-                    item.old_title = None
-                    #mirror these so they appear at the top of the json entry
-                    item._title_mirror =  item.title
-                    item._long_title_mirror = item.long_title
-                    item._id_mirror =  item.id
+                    item, tags_refreshed = _game_from_product(item_json_data, media_type, tag_map, known_by_id, tags_refreshed)
 
 
-                    # entry 39: the tag names of this game; the manifest entry of a game that is not fetched again gets them too
-                    item.tag_names = product_tag_names(item_json_data, tag_map)
-                    known_game = known_by_id.get(item.id)
-                    if known_game is not None and getattr(known_game, 'tag_names', None) != item.tag_names:
-                        known_game.tag_names = list(item.tag_names)
-                        tags_refreshed += 1
-
-                    item.gog_data = AttrDict()
-                    for key in item_json_data:
-                        try:
-                            tmp_contents = item[key]
-                            if tmp_contents != item_json_data[key]:
-                                debug("GOG Data Key, %s , for item clashes with Item Data Key storing detailed info in secondary dict" % key)
-                                item.gog_data[key] = item_json_data[key]
-                        except Exception:
-                            item[key] = item_json_data[key]
-
-
-                    if not done:
-                        if item.title not in skipids and str(item.id) not in skipids:
-                            if ids:
-                                if (item.title  in ids or str(item.id) in ids):  # support by game title or gog id
-                                    info('scanning found "{}" in product data!'.format(item.title))
-                                    try:
-                                        ids.remove(item.title)
-                                    except ValueError:
-                                        try:
-                                            ids.remove(str(item.id))
-                                        except ValueError:
-                                            warn("Somehow we have matched an unspecified ID. Huh ?")
-                                    if not ids:
-                                        done = True
-                                else:
-                                    continue
-
-
-                            if tag_wanted and not game_has_any_tag(item, tag_wanted):
-                                continue                # not one of the tagged games
-                            if notags and game_tag_names(item):
-                                continue                # -notags: this game has a tag (item.tag_names is what GOG sent just now)
-                            if tag_unwanted and game_has_any_tag(item, tag_unwanted):
-                                info('skipping "{}" (has a tag from -skiptags)'.format(item.title))
-                                tag_skipped_count += 1
-                                continue
-                            if (not partial) or (updateonly and item.has_updates) or (skipknown and item.id not in known_ids):
-                                 items.append(item)
-                        else:
-                            info('skipping "{}" found in product data!'.format(item.title))
+                    done, tag_skipped_count = _select_product(item, done, skipids, ids, tag_wanted, tag_unwanted, notags, known_ids, items, tag_skipped_count, settings)
 
 
                 if i >= json_data['totalPages']:
@@ -5312,54 +5565,14 @@ def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,
                         error("%s '%s' is not a tag of your GOG library." % (option, tag))
                         run_report.fail('%s %s' % (option, tag), 'no such tag')
 
-        if not idsOriginal and not tag_filter and not updateonly and not skipknown:     # a run limited by -ids or tags never removes games
-            validIDs = [item.id for item in items]
-            left_alone = [] if movies else [game.id for game in gamesdb if media_of(game) == GOG_MEDIA_TYPE_MOVIE]     # not looked at, so not removed
-            if left_alone:
-                info('%d movie(s) in the manifest are left as they are: this update is without -movies' % len(left_alone))
-            invalidItems = [itemID for itemID in known_ids if itemID not in validIDs and str(itemID) not in skipids and itemID not in left_alone]
-            if len(invalidItems) != 0:
-                warn('old games in manifest. Removing ...')
-                for item in invalidItems:
-                    warn('Removing id "{}" from manifest'.format(item))
-                    item_idx = item_checkdb(item, gamesdb)
-                    if item_idx is not None:
-                        del gamesdb[item_idx]
+        _remove_games_that_left_the_shelf(items, known_ids, skipids, gamesdb, idsOriginal, tag_filter, settings)
 
-        if ids and not updateonly and not skipknown:
-            invalidTitles = [id for id in ids if id in known_titles]
-            invalidIDs = [int(id) for id in ids if is_numeric_id(id) and int(id) in known_ids]
-            invalids = invalidIDs + invalidTitles
-            if invalids:
-                formattedInvalids =  ', '.join(map(str, invalids))
-                warn(' id(s) from {%s} were in your manifest but not in your product data ' % formattedInvalids)
-                titlesToIDs = [(game.id,game.title) for game in gamesdb if game.title in invalidTitles]
-                for invalidID in invalidIDs:
-                    warn('Removing id "{}" from manifest'.format(invalidID))
-                    item_idx = item_checkdb(invalidID, gamesdb)
-                    if item_idx is not None:
-                        del gamesdb[item_idx]
-                for invalidID,invalidTitle in titlesToIDs:
-                    warn('Removing id "{}" from manifest'.format(invalidTitle))
-                    item_idx = item_checkdb(invalidID, gamesdb)
-                    if item_idx is not None:
-                        del gamesdb[item_idx]
-                save_manifest(gamesdb)
+        _remove_asked_for_games_that_left_the_shelf(ids, known_ids, known_titles, gamesdb, settings)
 
 
         # bail if there's nothing to do
         if len(items) == 0:
-            if partial:
-                warn('no new game or updates found.')
-            elif updateonly:
-                warn('no new game updates found.')
-            elif skipknown:
-                warn('no new games found.')
-            else:
-                warn('nothing to do')
-            if idsOriginal:
-                formattedIds =  ', '.join(map(str, idsOriginal))
-                warn('with id(s) from {%s}' % formattedIds)
+            _say_that_there_is_nothing_to_do(settings, idsOriginal)
             return
 
 
@@ -5367,7 +5580,7 @@ def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,
         print_padding = len(str(items_count))
         if tag_filter:
             info('limited by tags: %d game(s) selected%s' % (items_count, ', %d skipped by -skiptags' % tag_skipped_count if skiptags else ''))
-        if not idsOriginal and not tag_filter and not updateonly and not skipknown:
+        if not idsOriginal and not tag_filter and not settings.updateonly and not settings.skipknown:
             info('found %d games !!%s' % (items_count, '!'*int(items_count/100)))  # teehee
             if skipids:
                 formattedSkipIds =  ', '.join(map(str, skipids))
@@ -5377,7 +5590,7 @@ def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,
     # fetch item details
     i = 0
     resumedb = sorted(items, key=lambda item: item.title)
-    resumeprop = {'resume_manifest_syntax_version':RESUME_MANIFEST_SYNTAX_VERSION,'os_list':os_list,'lang_list':lang_list,'lang_fallback':lang_fallback,'installers':installers,'strict':strict,'complete':False,'skipknown':skipknown,'partial':partial,'updateonly':updateonly,'strictDupe':strictDupe,'strictDownloadsUpdate':strictDownloadsUpdate,'strictExtrasUpdate':strictExtrasUpdate,'md5xmls':md5xmls,'movies':movies,'moviequality':moviequality,'noChangeLogs':noChangeLogs,'diagnostic':diagnostic}
+    resumeprop = {'resume_manifest_syntax_version':RESUME_MANIFEST_SYNTAX_VERSION,'os_list':settings.os_list,'lang_list':settings.lang_list,'lang_fallback':settings.lang_fallback,'installers':settings.installers,'strict':settings.strict,'complete':False,'skipknown':settings.skipknown,'partial':settings.partial,'updateonly':settings.updateonly,'strictDupe':settings.strictDupe,'strictDownloadsUpdate':settings.strictDownloadsUpdate,'strictExtrasUpdate':settings.strictExtrasUpdate,'md5xmls':settings.md5xmls,'movies':settings.movies,'moviequality':settings.moviequality,'noChangeLogs':settings.noChangeLogs,'diagnostic':settings.diagnostic}
     resumeprop['failure_counts'] = failure_counts
     resumedb.append(resumeprop)
     save_resume_manifest(resumedb)
@@ -5385,144 +5598,7 @@ def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,
     resumedbInitLength = len(resumedb)
     try:
         for item in sorted(items, key=lambda item: item.title):
-            api_url  = GOG_ACCOUNT_URL
-            api_url += ("/movieDetails/{}.json" if media_of(item) == GOG_MEDIA_TYPE_MOVIE else "/gameDetails/{}.json").format(item.id)
-
-
-
-            i += 1
-            info("(%*d / %d) fetching game details for %s..." % (print_padding, i, items_count, item.title))
-
-            processed_successfully = False
-            try:
-                response = request(updateSession,api_url)
-
-                item_json_data = response.json()
-                is_movie = media_of(item) == GOG_MEDIA_TYPE_MOVIE
-                if is_movie:        # a movie's downloads are a flat list: make them look like a game's, with the wanted language and qualities only
-                    item_json_data['downloads'], movie_lang_list = prepare_movie_downloads(item_json_data.get('downloads'), lang_list, quality_tokens, item.long_title)
-                dl_langs, dl_os, dl_fallback = (movie_lang_list, [MOVIE_OS_TYPE], None) if is_movie else (lang_list, os_list, lang_fallback)
-
-                item.bg_url = item_json_data['backgroundImage']
-                item.bg_urls = AttrDict()
-                item.bg_urls_complete = True
-                if urlparse(item.bg_url).path != "":
-                    item.bg_urls[item.long_title] = item.bg_url
-                item.serial = item_json_data['cdKey']
-                if (not(item.serial.isprintable())): #Probably encoded in UTF-16
-                    pserial = item.serial
-                    if (len(pserial) % 2): #0dd
-                        pserial=pserial+"\x00"
-                    pserial = bytes(pserial,"UTF-8")
-                    pserial = pserial.decode("UTF-16")
-                    if pserial.isprintable():
-                        item.serial = pserial
-                    else:
-                        warn('Game serial code is unprintable, storing raw')
-                item.serials = AttrDict()
-                if item.serial != '':
-                    item.serials[item.long_title] = item.serial
-                item.used_titles = [item.long_title]
-                item.forum_url = item_json_data['forumLink']
-                if (noChangeLogs):
-                    item_json_data['changelog'] = '' #Doing it this way prevents it getting stored as Detailed GOG Data later (which causes problems because it then lacks the changelog_end demarcation and becomes almost impossible to parse)
-                item.changelog = item_json_data['changelog']
-                item.changelog_end = None
-                item.release_timestamp = item_json_data['releaseTimestamp']
-                item.gog_messages = item_json_data['messages']
-                item.downloads = []
-                item.galaxyDownloads = []
-                item.sharedDownloads = []
-                item.extras = []
-                item.detailed_gog_data = AttrDict()
-                for key in item_json_data:
-                    if key not in ["downloads","extras","galaxyDownloads","dlcs"]: #DLCS lose some info in processing, need to fix that when extending.  #This data is going to be stored after filtering (#Consider storing languages / OSes in case new ones are added)
-                        try:
-                            tmp_contents = item[key]
-                            if tmp_contents != item_json_data[key]:
-                                debug("Detailed GOG Data Key, %s , for item clashes with Item Data Key attempting to store detailed info in secondary dict" % key)
-                                try:
-                                    tmp_contents = item.gog_data[key]
-                                    if tmp_contents != item_json_data[key]:
-                                        debug("GOG Data Key, %s  ,for item clashes with Item Secondary Data Key storing detailed info in tertiary dict" % key)
-                                        item.detailed_gog_data[key] = item_json_data[key]
-                                except Exception:
-                                    item.gog_data[key] = item_json_data[key]
-                        except Exception:
-                            item[key] = item_json_data[key]
-                # parse json data for downloads/extras/dlcs
-                product_api_context = AttrDict(product_id=item.id, download_links=None)
-                downloads_dict = dict(item_json_data['downloads'])
-                available_langs = list(downloads_dict.keys())
-                available_os_types = dict()
-                for available_lang in available_langs:
-                        available_os_types[available_lang] =  list(downloads_dict[available_lang].keys())
-                item.available_langs = AttrDict()
-                item.available_langs[item.long_title] = available_langs
-                item.available_os_types = AttrDict()
-                item.available_os_types[item.long_title] = available_os_types
-                filter_downloads(item.downloads, item_json_data['downloads'], dl_langs, dl_os,md5xmls,updateSession,product_api_context,diagnostic,dl_fallback)
-                filter_downloads(item.galaxyDownloads, item_json_data['galaxyDownloads'], dl_langs, dl_os,md5xmls,updateSession,product_api_context,diagnostic,dl_fallback)
-                filter_extras(item.extras, item_json_data['extras'],md5xmls,updateSession,product_api_context,diagnostic)
-                filter_dlcs(item, item_json_data['dlcs'], dl_langs, dl_os,md5xmls,updateSession,product_api_context,diagnostic,dl_fallback)
-
-
-                #Indepent Deduplication to make sure there are no doubles within galaxyDownloads or downloads to avoid weird stuff with the comprehention.
-                item.downloads = deDuplicateList(merge_language_duplicates(item.downloads,strictDupe),{},strictDupe)
-                item.galaxyDownloads = deDuplicateList(merge_language_duplicates(item.galaxyDownloads,strictDupe),{},strictDupe)
-
-                item.sharedDownloads = share_equal_entries(item.downloads, item.galaxyDownloads)
-                if (installers=='galaxy' and not is_movie):
-                    item.downloads = []
-                else:
-                    item.downloads = [x for x in item.downloads if not any(same_file_entry(x, shared) for shared in item.sharedDownloads)]
-                if (installers=='standalone'):
-                    item.galaxyDownloads = []
-                else:
-                    item.galaxyDownloads = [x for x in item.galaxyDownloads if not any(same_file_entry(x, shared) for shared in item.sharedDownloads)]
-
-                existingItems = {}
-                item.downloads = deDuplicateList(item.downloads,existingItems,strictDupe)
-                item.galaxyDownloads = deDuplicateList(item.galaxyDownloads,existingItems,strictDupe)
-                item.sharedDownloads = deDuplicateList(item.sharedDownloads,existingItems,strictDupe)
-                item.extras = deDuplicateList(item.extras,existingItems,strictDupe)
-
-                # update gamesdb with new item
-                item_idx = item_checkdb(item.id, gamesdb)
-                if item_idx is not None:
-                    handle_game_updates(gamesdb[item_idx], item,strict, strictDownloadsUpdate, strictExtrasUpdate)
-                    gamesdb[item_idx] = item
-                    run_report.count('known games re-checked')
-                else:
-                    gamesdb.append(item)
-                    run_report.count('new games added')
-                processed_successfully = True
-                failure_counts.pop(str(item.id), None)  # it works now: the count of failures in a row starts again
-            except Exception as e:
-                warn("The handled exception was:")
-                log_exception('error')
-                warn("End exception report.")
-                run_report.fail(str(getattr(item, 'title', item)), "could not be fetched or processed: %s: %s" % (type(e).__name__, e))
-                failure_counts[str(item.id)] = failure_counts.get(str(item.id), 0) + 1
-            # Keep failed games in the resume manifest. They can then be retried
-            # on the next invocation instead of silently being marked complete.
-            # Not for ever: after RESUME_RETRY_COUNT retries a game is given up. Otherwise a game whose details can never be fetched would
-            # stay in the resume manifest for ever, and every update would only resume it and never get to the update that was asked for.
-            if not processed_successfully and failure_counts[str(item.id)] > RESUME_RETRY_COUNT:
-                warn("giving up on '%s' (id %s) for now: its details could not be fetched %d time%s in a row. It is no longer kept in the resume "
-                     "manifest, so it does not hold back the next update; every update that includes it still tries it once and reports the "
-                     "failure again, until it works." % (getattr(item, 'title', item), item.id, failure_counts[str(item.id)],
-                                                         '' if failure_counts[str(item.id)] == 1 else 's'))
-                processed_successfully = True           # not a success: it only leaves the list of pending games (run_report.fail has been called)
-            if processed_successfully:
-                resumedb.remove(item)
-            # Refactoring: this used to save after EVERY game in the default (-standard/-updateonly/-skipknown)
-            # modes. Every save re-formats the whole manifest, which takes seconds on a large library and is far
-            # more than fetching one game's details, so all modes now save every RESUME_SAVE_THRESHOLD games.
-            # Manifest and resume manifest are always saved together, so an interrupted run resumes cleanly.
-            if (resumedbInitLength - len(resumedb)) % RESUME_SAVE_THRESHOLD == 0:
-                save_manifest(gamesdb)
-                save_resume_manifest(resumedb)
+            i = _update_one_game(item, i, settings, gamesdb, updateSession, failure_counts, resumedb, resumedbInitLength, items_count, print_padding)
     except KeyboardInterrupt:
         # Refactoring: with batched saves, Ctrl-C would lose the games fetched since the last save.
         # Save them now (the atomic save leaves the old files intact if this is interrupted again).
@@ -5531,24 +5607,11 @@ def cmd_update(os_list, lang_list, skipknown, updateonly, partial, ids, skipids,
         save_resume_manifest(resumedb)
         raise
 
-    global_dupes = []
-    sorted_gamesdb =  sorted(gamesdb, key = lambda game : game.title)
-    for game in sorted_gamesdb:
-        if game not in global_dupes:
-            index = sorted_gamesdb.index(game)
-            dupes = [game]
-            while (len(sorted_gamesdb)-1 >= index+1 and sorted_gamesdb[index+1].title == game.title):
-                dupes.append(sorted_gamesdb[index+1])
-                index = index + 1
-            if len(dupes) > 1:
-                global_dupes.extend(dupes)
-
-    for dupe in global_dupes:
-        dupe.folder_name = _game_folder_name(dupe.title, "_" + str(dupe.id))
+    _give_games_with_the_same_title_their_own_folders(gamesdb)
     #Store stuff in the DB in alphabetical order
     sorted_gamesdb =  sorted(gamesdb, key = lambda game : game.title)
     # save the manifest to disk
-    save_manifest(sorted_gamesdb,update_md5_xml=md5xmls,delete_md5_xml=md5xmls)
+    save_manifest(sorted_gamesdb,update_md5_xml=settings.md5xmls,delete_md5_xml=settings.md5xmls)
     # The resume manifest is complete only when its only remaining entry is
     # the properties record. Failed game entries intentionally remain pending.
     resumeprop['complete'] = len(resumedb) == 1
@@ -7715,6 +7778,327 @@ def cmd_backup(src_dir, dest_dir,skipextras,os_list,lang_list,ids,skipids,skipga
                     shutil.copy(os.path.join(src_game_dir, extra_file), dest_game_dir)
 
 
+def _files_to_verify(game, skipextras, skipstandalone, skipgalaxy, skipshared, os_list, lang_list, lang_fallback):
+    """The files of one game that verify looks at: the extras, the standalone, the Galaxy and the shared installers that were not skipped, cut down to the operating systems and languages asked for."""
+    if skipextras:
+        verify_extras = []
+    else:
+        verify_extras = game.extras
+
+    if skipstandalone:
+        verify_downloads = []
+    else:
+        verify_downloads = game.downloads
+
+    if skipgalaxy:
+       verify_galaxyDownloads = []
+    else:
+        verify_galaxyDownloads = game.galaxyDownloads
+
+    if skipshared:
+        verify_sharedDownloads = []
+    else:
+        verify_sharedDownloads = game.sharedDownloads
+
+
+    downloadsOS = [game_item for game_item in verify_downloads if os_selected(game_item, os_list)]
+    verify_downloads = downloadsOS
+
+    downloadsOS = [game_item for game_item in verify_galaxyDownloads if os_selected(game_item, os_list)]
+    verify_galaxyDownloads = downloadsOS
+
+    downloadsOS = [game_item for game_item in verify_sharedDownloads if os_selected(game_item, os_list)]
+    verify_sharedDownloads = downloadsOS
+
+
+    valid_langs = []
+    for lang in lang_list:
+        valid_langs.append(LANG_TABLE[lang])
+
+    fallback_name = LANG_TABLE[lang_fallback] if lang_fallback else None
+    verify_downloads = filter_languages(verify_downloads, valid_langs, fallback_name)
+    verify_galaxyDownloads = filter_languages(verify_galaxyDownloads, valid_langs, fallback_name)
+    verify_sharedDownloads = filter_languages(verify_sharedDownloads, valid_langs, fallback_name)
+    return verify_downloads, verify_galaxyDownloads, verify_sharedDownloads, verify_extras
+
+
+def _check_size_and_hashes(itm, itm_file, itm_dirpath, options, counts):
+    """Size, md5 and BLAKE3 of one file on disk (the zip test is separate). Counts what is wrong. Returns whether the file failed, whether its content is proven to be what the manifest describes, and a BLAKE3 to record if it passes."""
+    fail = False
+    if options.check_filesize and itm.size is not None:
+        if itm.size != os.path.getsize(itm_file):
+            warn('mismatched file size for %s' % itm_dirpath)
+            run_report.fail(itm_dirpath, 'wrong file size')
+            counts.bad_size_cnt += 1
+            fail = True
+    # Entry 38: BLAKE3 is not used for a file without md5 that is flagged as changed (the recorded one may be of the old content)
+    item_b3 = options.b3_on and not (itm.md5 is None and getattr(itm, 'force_change', False))
+    stored_b3 = (getattr(itm, 'blake3', None) or None) if item_b3 else None
+    want_md5 = options.check_md5 and itm.md5 is not None
+    md5_proven = False      # the content is known to equal what the manifest's md5 describes
+    record_b3 = None        # a BLAKE3 to store in the manifest if the file passes everything
+    if not fail and stored_b3:
+        current_b3 = hash_file(itm_file, md5=False, blake3=True)['blake3']
+        if current_b3 == stored_b3:
+            counts.b3_match_cnt += 1
+            md5_proven = itm.md5 is not None    # a recorded BLAKE3 only exists for content that passed the md5 check
+        elif want_md5:
+            if itm.md5 == hashfile(itm_file):
+                warn('the recorded blake3 of %s was stale (the md5 matches); it is refreshed' % itm_dirpath)
+                record_b3 = current_b3
+                md5_proven = True
+            else:
+                warn('mismatched md5 for %s' % itm_dirpath)
+                run_report.fail(itm_dirpath, 'wrong checksum (md5)')
+                counts.bad_md5_cnt += 1
+                fail = True
+        else:
+            warn('blake3 of %s differs from the one recorded when it last passed verification' % itm_dirpath)
+            run_report.fail(itm_dirpath, 'changed since last verification (blake3)')
+            counts.bad_b3_cnt += 1
+            fail = True
+    elif not fail:
+        # Both hashes in one read pass. A BLAKE3 baseline is only recorded for a file whose content was actually
+        # confirmed: by its md5, or - for types without md5 - by a known size (the zip test follows below).
+        hash_md5 = want_md5
+        hash_b3 = item_b3 and (want_md5 or (itm.md5 is None and options.check_filesize and itm.size is not None))
+        if hash_md5 or hash_b3:
+            hashes = hash_file(itm_file, md5=hash_md5, blake3=hash_b3)  #MD5 is not reliable if size doesn't match
+            if hash_md5:
+                if itm.md5 != hashes['md5']:
+                    warn('mismatched md5 for %s' % itm_dirpath)
+                    run_report.fail(itm_dirpath, 'wrong checksum (md5)')
+                    counts.bad_md5_cnt += 1
+                    fail = True
+                else:
+                    md5_proven = True
+            if hash_b3 and not fail:
+                record_b3 = hashes['blake3']
+    return fail, md5_proven, record_b3
+
+
+def _check_zips(itm, itm_file, itm_dirpath, game, gamedir, options, counts, fail, zipSplitArchiveFailCache):
+    """The zip test of one file. A split archive (.zip.001) is tested as a whole, once; the parts of one that failed are reported as failed too. Returns fail and the archives that failed."""
+    if not fail and options.check_zips:
+         #Doesn't matter if it's a valid zip if size / MD5 are wrong, it's not the right zip
+        if (itm.name.lower().endswith('.zip.001')):
+                badZipException = zipfile.BadZipFile
+
+                multiZipNames = _multi_zip_parts(itm.name, itm_file)
+                multiZipNamesSort = []
+                for multiZipName in multiZipNames:
+                    ext = os.path.splitext(multiZipName)[1].lstrip('.')
+                    if ext.isdigit():
+                        multiZipNamesSort.append((int(ext), multiZipName))
+                multiZipNamesSort.sort(key=lambda x: x[0])
+                multiZipNames = [x for _,x in multiZipNamesSort]
+                multiZip = [os.path.join(gamedir, game.folder_name, x) for x in multiZipNames]
+                if (options.high_memory or options.free_tmp_space):
+                    blocksize = 65536
+                    try:
+                        with (io.BytesIO() if options.high_memory else tempfile.TemporaryFile()) as tmpfullzip:
+                            for zipName in multiZip:
+                                with open(zipName, "rb") as z:
+                                    buf = z.read(blocksize)
+                                    debug("Reading: " + zipName)
+                                    while len(buf) > 0:
+                                        tmpfullzip.write(buf)
+                                        buf = z.read(blocksize)
+
+                            zipfile.ZipFile(tmpfullzip).testzip()
+                    except (badZipException,zlib.error):
+                        zipSplitArchiveFailCache = zipSplitArchiveFailCache + multiZipNames
+                        warn('zip test failed for %s' % itm_dirpath)
+                        run_report.fail(itm_dirpath, 'zip test failed')
+                        fail = True
+                        counts.bad_zip_cnt += 1
+                    except MemoryError:
+                        warn('Not enough memory to test zip archive set, falling back to name/size check for %s' % itm_dirpath)
+                    except IOError as e:
+                        if e.errno == errno.ENOSPC:
+                            warn('Not enough disk space to test zip archive set, falling back to name/size check for %s' % itm_dirpath)
+                        elif e.errno == errno.EDQUOT:
+                            warn('Not enough disk quota to test zip archive set, falling back to name/size check for %s' % itm_dirpath)
+                        else:
+                            raise
+                    except NotImplementedError: #Temp work around until implement support
+                        warn('Unsupported file compression method, falling back to name/size check for %s' % itm_dirpath)
+        elif itm.name in zipSplitArchiveFailCache:
+            warn('zip test failed for %s' % itm_dirpath)
+            run_report.fail(itm_dirpath, 'zip test failed')
+            fail = True
+            counts.bad_zip_cnt += 1
+        elif itm.name.lower().endswith('.zip'):
+            try:
+                if not test_zipfile(itm_file):
+                    warn('zip test failed for %s' % itm_dirpath)
+                    run_report.fail(itm_dirpath, 'zip test failed')
+                    counts.bad_zip_cnt += 1
+                    fail = True
+            except NotImplementedError: #Temp work around until implement support
+                warn('Unsupported file compression method, falling back to name/size check for %s' % itm_dirpath)
+    return fail, zipSplitArchiveFailCache
+
+
+def _dispose_of_failed_file(itm, itm_file, itm_dirpath, game, orphan_root_dir, options, counts, fail):
+    """Deletes (-delete) or moves away (-clean) a file that failed."""
+    if options.delete_on_fail and fail:
+        info('deleting %s' % itm_dirpath)
+        os.remove(itm_file)
+        counts.del_file_cnt += 1
+    if options.clean_on_fail and fail:
+        info('cleaning %s' % itm_dirpath)
+        counts.clean_file_cnt += 1
+        dest_dir = os.path.join(orphan_root_dir, game.title)
+        if not os.path.isdir(dest_dir):
+            os.makedirs(dest_dir)
+        move_with_increment_on_clash(itm_file, os.path.join(dest_dir,itm.name))
+
+
+def _record_verification(itm, options, counts, fail, md5_proven, record_b3, game_changed):
+    """Writes the result of the check into the entry of the file (verified, force_change, old_updated, blake3). Returns whether the entry of the game changed."""
+    old_verify = itm.prev_verified
+    try:
+        old_force_change = itm.force_change
+    except AttributeError:
+        itm.force_change = False
+        old_force_change = False
+    try:
+        old_last_updated = itm.old_updated
+    except AttributeError:
+        itm.old_updated = None
+        old_last_updated = None
+    if not fail:
+        itm.prev_verified= True
+        if md5_proven:
+            itm.force_change = False #Verified as correct by MD5 match (or by the BLAKE3 recorded for an MD5-verified file)
+            itm.old_updated = itm.updated
+        if record_b3 and getattr(itm, 'blake3', None) != record_b3:
+            itm.blake3 = record_b3
+            counts.b3_recorded_cnt += 1
+            game_changed = True
+        if options.permissive_change_clear:
+            itm.force_change = False #Flag has been set to accept matching name / size and passing the zip test as the correct file
+            itm.old_updated = itm.updated
+    else:
+        itm.prev_verified=False
+    if (old_verify != itm.prev_verified or old_last_updated != itm.old_updated or itm.force_change != old_force_change):
+        game_changed = True
+    return game_changed
+
+
+def _verify_file(itm, game, gamedir, options, counts, orphan_root_dir, game_missing, game_changed, zipSplitArchiveFailCache):
+    """Verifies one file of a game: counts it, checks size, hashes and zip, deals with a bad one, and records the result in the file entry. Returns whether the game entry changed, and the zip archives that failed."""
+    try:
+        _ = itm.prev_verified
+    except AttributeError:
+        itm.prev_verified = False
+        game_changed = True
+
+    ensure_attribute(itm, 'unreleased', False)
+
+    if itm.unreleased:
+        return game_changed, zipSplitArchiveFailCache
+
+    if itm.name is None:
+        warn('no known filename for "%s (%s)"' % (game.title, itm.desc))
+        return game_changed, zipSplitArchiveFailCache
+
+    counts.item_count += 1
+
+    skipfile_skip = check_skip_file(itm.name, options.skipfiles)
+    if skipfile_skip:
+        info('skipping %s (matches %s)' % (itm.name, skipfile_skip))
+        counts.skip_cnt += 1
+        return game_changed, zipSplitArchiveFailCache
+
+    unsafe = unsafe_file_name_reason(itm.name)
+    if unsafe:
+        _report_refused_name(game.folder_name, itm.name, unsafe)
+        return game_changed, zipSplitArchiveFailCache
+
+    itm_dirpath = os.path.join(game.folder_name, itm.name)
+    itm_file = os.path.join(gamedir, game.folder_name, itm.name)
+
+
+
+    if os.path.isfile(itm_file):
+        info('verifying %s...' % itm_dirpath)
+
+
+        if itm.prev_verified and not options.force_verify:
+            info('skipping previously verified %s' % itm_dirpath)
+            counts.prev_verified_cnt += 1
+            return game_changed, zipSplitArchiveFailCache
+
+
+        fail, md5_proven, record_b3 = _check_size_and_hashes(itm, itm_file, itm_dirpath, options, counts)
+        fail, zipSplitArchiveFailCache = _check_zips(itm, itm_file, itm_dirpath, game, gamedir, options, counts, fail, zipSplitArchiveFailCache)
+        _dispose_of_failed_file(itm, itm_file, itm_dirpath, game, orphan_root_dir, options, counts, fail)
+        game_changed = _record_verification(itm, options, counts, fail, md5_proven, record_b3, game_changed)
+    else:
+        if itm.prev_verified:
+            itm.prev_verified=False
+            game_changed = True
+        game_missing.append(itm_dirpath)
+        run_report.fail(itm_dirpath, 'missing')
+        counts.missing_cnt += 1
+    return game_changed, zipSplitArchiveFailCache
+
+
+def _report_missing_files(game, game_missing, game_files):
+    """Names the missing files of a game, or only how many when there are many."""
+    if game_missing:
+        # Refactoring: a game that has not been downloaded (yet) printed one warning per file, 99 lines for 14 games. Up to
+        # MISSING_FILES_LISTED files are still named; beyond that one line per game says how many, and the names go to debug.
+        if len(game_missing) <= MISSING_FILES_LISTED:
+            for missing_path in game_missing:
+                warn('missing file %s' % missing_path)
+        else:
+            warn('%s: %d of %d files missing' % (game.folder_name, len(game_missing), game_files))
+            for missing_path in game_missing:
+                debug('missing file %s' % missing_path)
+
+
+def _save_changed_game(items, game, game_changed):
+    """Saves the manifest when verify changed the entry of the game."""
+    if (game_changed):
+        item_idx = item_checkdb(game.id, items)
+        if item_idx is not None:
+            items[item_idx] = game
+            save_manifest(items)
+        else:
+            warn("We are verifying an item that's not in the DB ???")
+
+
+def _print_verify_totals(counts, options):
+    """The totals at the end of verify."""
+    info('')
+    info('--totals------------')
+    info('known items......... %d' % counts.item_count)
+    if not options.force_verify:
+        info('pre-verified items.. %d' % counts.prev_verified_cnt)
+    run_report.count('files in the manifest', counts.item_count)
+    run_report.count('files present', counts.item_count - counts.missing_cnt - counts.del_file_cnt - counts.clean_file_cnt)
+    info('have items.......... %d' % (counts.item_count - counts.missing_cnt - counts.del_file_cnt - counts.clean_file_cnt))
+    info('skipped items....... %d' % counts.skip_cnt)
+    info('missing items....... %d' % (counts.missing_cnt + counts.del_file_cnt + counts.clean_file_cnt))
+    if options.check_md5:
+        info('md5 mismatches...... %d' % counts.bad_md5_cnt)
+    if options.b3_on:
+        info('blake3 matches...... %d' % counts.b3_match_cnt)
+        info('blake3 recorded..... %d' % counts.b3_recorded_cnt)
+        info('blake3 mismatches... %d' % counts.bad_b3_cnt)
+    if options.check_filesize:
+        info('size mismatches..... %d' % counts.bad_size_cnt)
+    if options.check_zips:
+        info('zipfile failures.... %d' % counts.bad_zip_cnt)
+    if options.delete_on_fail:
+        info('deleted items....... %d' % counts.del_file_cnt)
+    if options.clean_on_fail:
+        info('cleaned items....... %d' % counts.clean_file_cnt)
+
+
 def cmd_verify(gamedir, skipextras, skipids,  check_md5, check_filesize, check_zips, delete_on_fail, clean_on_fail, ids, os_list, lang_list, skipgalaxy,skipstandalone,skipshared, skipfiles, force_verify, permissive_change_clear,high_memory,free_tmp_space,lang_fallback=None,use_blake3=True):
     """Verifies all game files match manifest with any available md5 & file size info.
 
@@ -7722,24 +8106,15 @@ def cmd_verify(gamedir, skipextras, skipids,  check_md5, check_filesize, check_z
     its BLAKE3 recorded in the manifest ("trust on first verify"). A later full verification (-forceverify) compares only that
     BLAKE3 - fast, and it detects changes since the file last passed. If the BLAKE3 differs and the MD5 is known, the MD5 decides
     (a matching MD5 means the recorded BLAKE3 was stale and is refreshed)."""
-    item_count = 0
-    missing_cnt = 0
-    bad_md5_cnt = 0
-    bad_size_cnt = 0
-    bad_zip_cnt = 0
-    del_file_cnt = 0
-    clean_file_cnt = 0
-    prev_verified_cnt = 0
-    skip_cnt = 0
-    bad_b3_cnt = 0
-    b3_match_cnt = 0
-    b3_recorded_cnt = 0
+    counts = SimpleNamespace(item_count=0, missing_cnt=0, bad_md5_cnt=0, bad_size_cnt=0, bad_zip_cnt=0, del_file_cnt=0, clean_file_cnt=0, prev_verified_cnt=0, skip_cnt=0, bad_b3_cnt=0, b3_match_cnt=0, b3_recorded_cnt=0)
     b3_on = False
     if use_blake3:
         if blake3_available():
             b3_on = True
         else:
             info('the blake3 package is not installed, so no BLAKE3 checksums are recorded or compared (python -m pip install blake3; -noblake3 hides this message)')
+
+    options = SimpleNamespace(check_md5=check_md5, check_filesize=check_filesize, check_zips=check_zips, delete_on_fail=delete_on_fail, clean_on_fail=clean_on_fail, skipfiles=skipfiles, force_verify=force_verify, permissive_change_clear=permissive_change_clear, high_memory=high_memory, free_tmp_space=free_tmp_space, b3_on=b3_on)      # what this run checks, for the steps that verify one game and one file
 
     items = load_manifest(require_existing=True)
 
@@ -7764,14 +8139,15 @@ def cmd_verify(gamedir, skipextras, skipids,  check_md5, check_filesize, check_z
         info('verifying all known files in the manifest')
         games_to_check =  games_to_check_base
 
-    if skipfiles:
-        formattedSkipFiles = "'" + "', '".join(skipfiles) + "'"
+    if options.skipfiles:
+        formattedSkipFiles = "'" + "', '".join(options.skipfiles) + "'"
         info("skipping files that match: {%s}" % formattedSkipFiles)
 
     _handle_game_renames_and_save(gamedir, items, False)
 
 
-    if clean_on_fail:
+    orphan_root_dir = None                      # only made, and only used, when failed files are moved away (-clean)
+    if options.clean_on_fail:
         # create orphan root dir
         orphan_root_dir = os.path.join(gamedir, ORPHAN_DIR_NAME)
         if not os.path.isdir(orphan_root_dir):
@@ -7794,289 +8170,18 @@ def cmd_verify(gamedir, skipextras, skipids,  check_md5, check_filesize, check_z
             game_changed = True
 
 
-        if skipextras:
-            verify_extras = []
-        else:
-            verify_extras = game.extras
-
-        if skipstandalone:
-            verify_downloads = []
-        else:
-            verify_downloads = game.downloads
-
-        if skipgalaxy:
-           verify_galaxyDownloads = []
-        else:
-            verify_galaxyDownloads = game.galaxyDownloads
-
-        if skipshared:
-            verify_sharedDownloads = []
-        else:
-            verify_sharedDownloads = game.sharedDownloads
-
-
-        downloadsOS = [game_item for game_item in verify_downloads if os_selected(game_item, os_list)]
-        verify_downloads = downloadsOS
-
-        downloadsOS = [game_item for game_item in verify_galaxyDownloads if os_selected(game_item, os_list)]
-        verify_galaxyDownloads = downloadsOS
-
-        downloadsOS = [game_item for game_item in verify_sharedDownloads if os_selected(game_item, os_list)]
-        verify_sharedDownloads = downloadsOS
-
-
-        valid_langs = []
-        for lang in lang_list:
-            valid_langs.append(LANG_TABLE[lang])
-
-        fallback_name = LANG_TABLE[lang_fallback] if lang_fallback else None
-        verify_downloads = filter_languages(verify_downloads, valid_langs, fallback_name)
-        verify_galaxyDownloads = filter_languages(verify_galaxyDownloads, valid_langs, fallback_name)
-        verify_sharedDownloads = filter_languages(verify_sharedDownloads, valid_langs, fallback_name)
+        verify_downloads, verify_galaxyDownloads, verify_sharedDownloads, verify_extras = _files_to_verify(game, skipextras, skipstandalone, skipgalaxy, skipshared, os_list, lang_list, lang_fallback)
 
         zipSplitArchiveFailCache = []
 
         game_missing = []      # Refactoring: the files of this game that are missing, reported together after the loop below
         game_files = len(verify_downloads + verify_galaxyDownloads + verify_sharedDownloads + verify_extras)
         for itm in verify_downloads + verify_galaxyDownloads + verify_sharedDownloads +verify_extras:
-            try:
-                _ = itm.prev_verified
-            except AttributeError:
-                itm.prev_verified = False
-                game_changed = True
+            game_changed, zipSplitArchiveFailCache = _verify_file(itm, game, gamedir, options, counts, orphan_root_dir, game_missing, game_changed, zipSplitArchiveFailCache)
+        _report_missing_files(game, game_missing, game_files)
+        _save_changed_game(items, game, game_changed)
 
-            ensure_attribute(itm, 'unreleased', False)
-
-            if itm.unreleased:
-                continue
-
-            if itm.name is None:
-                warn('no known filename for "%s (%s)"' % (game.title, itm.desc))
-                continue
-
-            item_count += 1
-
-            skipfile_skip = check_skip_file(itm.name, skipfiles)
-            if skipfile_skip:
-                info('skipping %s (matches %s)' % (itm.name, skipfile_skip))
-                skip_cnt += 1
-                continue
-
-            unsafe = unsafe_file_name_reason(itm.name)
-            if unsafe:
-                _report_refused_name(game.folder_name, itm.name, unsafe)
-                continue
-
-            itm_dirpath = os.path.join(game.folder_name, itm.name)
-            itm_file = os.path.join(gamedir, game.folder_name, itm.name)
-
-
-
-            if os.path.isfile(itm_file):
-                info('verifying %s...' % itm_dirpath)
-
-
-                if itm.prev_verified and not force_verify:
-                    info('skipping previously verified %s' % itm_dirpath)
-                    prev_verified_cnt += 1
-                    continue
-
-
-                fail = False
-                if check_filesize and itm.size is not None:
-                    if itm.size != os.path.getsize(itm_file):
-                        warn('mismatched file size for %s' % itm_dirpath)
-                        run_report.fail(itm_dirpath, 'wrong file size')
-                        bad_size_cnt += 1
-                        fail = True
-                # Entry 38: BLAKE3 is not used for a file without md5 that is flagged as changed (the recorded one may be of the old content)
-                item_b3 = b3_on and not (itm.md5 is None and getattr(itm, 'force_change', False))
-                stored_b3 = (getattr(itm, 'blake3', None) or None) if item_b3 else None
-                want_md5 = check_md5 and itm.md5 is not None
-                md5_proven = False      # the content is known to equal what the manifest's md5 describes
-                record_b3 = None        # a BLAKE3 to store in the manifest if the file passes everything
-                if not fail and stored_b3:
-                    current_b3 = hash_file(itm_file, md5=False, blake3=True)['blake3']
-                    if current_b3 == stored_b3:
-                        b3_match_cnt += 1
-                        md5_proven = itm.md5 is not None    # a recorded BLAKE3 only exists for content that passed the md5 check
-                    elif want_md5:
-                        if itm.md5 == hashfile(itm_file):
-                            warn('the recorded blake3 of %s was stale (the md5 matches); it is refreshed' % itm_dirpath)
-                            record_b3 = current_b3
-                            md5_proven = True
-                        else:
-                            warn('mismatched md5 for %s' % itm_dirpath)
-                            run_report.fail(itm_dirpath, 'wrong checksum (md5)')
-                            bad_md5_cnt += 1
-                            fail = True
-                    else:
-                        warn('blake3 of %s differs from the one recorded when it last passed verification' % itm_dirpath)
-                        run_report.fail(itm_dirpath, 'changed since last verification (blake3)')
-                        bad_b3_cnt += 1
-                        fail = True
-                elif not fail:
-                    # Both hashes in one read pass. A BLAKE3 baseline is only recorded for a file whose content was actually
-                    # confirmed: by its md5, or - for types without md5 - by a known size (the zip test follows below).
-                    hash_md5 = want_md5
-                    hash_b3 = item_b3 and (want_md5 or (itm.md5 is None and check_filesize and itm.size is not None))
-                    if hash_md5 or hash_b3:
-                        hashes = hash_file(itm_file, md5=hash_md5, blake3=hash_b3)  #MD5 is not reliable if size doesn't match
-                        if hash_md5:
-                            if itm.md5 != hashes['md5']:
-                                warn('mismatched md5 for %s' % itm_dirpath)
-                                run_report.fail(itm_dirpath, 'wrong checksum (md5)')
-                                bad_md5_cnt += 1
-                                fail = True
-                            else:
-                                md5_proven = True
-                        if hash_b3 and not fail:
-                            record_b3 = hashes['blake3']
-                if not fail and check_zips:
-                     #Doesn't matter if it's a valid zip if size / MD5 are wrong, it's not the right zip
-                    if (itm.name.lower().endswith('.zip.001')):
-                            badZipException = zipfile.BadZipFile
-
-                            multiZipNames = _multi_zip_parts(itm.name, itm_file)
-                            multiZipNamesSort = []
-                            for multiZipName in multiZipNames:
-                                ext = os.path.splitext(multiZipName)[1].lstrip('.')
-                                if ext.isdigit():
-                                    multiZipNamesSort.append((int(ext), multiZipName))
-                            multiZipNamesSort.sort(key=lambda x: x[0])
-                            multiZipNames = [x for _,x in multiZipNamesSort]
-                            multiZip = [os.path.join(gamedir, game.folder_name, x) for x in multiZipNames]
-                            if (high_memory or free_tmp_space):
-                                blocksize = 65536
-                                try:
-                                    with (io.BytesIO() if high_memory else tempfile.TemporaryFile()) as tmpfullzip:
-                                        for zipName in multiZip:
-                                            with open(zipName, "rb") as z:
-                                                buf = z.read(blocksize)
-                                                debug("Reading: " + zipName)
-                                                while len(buf) > 0:
-                                                    tmpfullzip.write(buf)
-                                                    buf = z.read(blocksize)
-
-                                        zipfile.ZipFile(tmpfullzip).testzip()
-                                except (badZipException,zlib.error):
-                                    zipSplitArchiveFailCache = zipSplitArchiveFailCache + multiZipNames
-                                    warn('zip test failed for %s' % itm_dirpath)
-                                    run_report.fail(itm_dirpath, 'zip test failed')
-                                    fail = True
-                                    bad_zip_cnt += 1
-                                except MemoryError:
-                                    warn('Not enough memory to test zip archive set, falling back to name/size check for %s' % itm_dirpath)
-                                except IOError as e:
-                                    if e.errno == errno.ENOSPC:
-                                        warn('Not enough disk space to test zip archive set, falling back to name/size check for %s' % itm_dirpath)
-                                    elif e.errno == errno.EDQUOT:
-                                        warn('Not enough disk quota to test zip archive set, falling back to name/size check for %s' % itm_dirpath)
-                                    else:
-                                        raise
-                                except NotImplementedError: #Temp work around until implement support
-                                    warn('Unsupported file compression method, falling back to name/size check for %s' % itm_dirpath)
-                    elif itm.name in zipSplitArchiveFailCache:
-                        warn('zip test failed for %s' % itm_dirpath)
-                        run_report.fail(itm_dirpath, 'zip test failed')
-                        fail = True
-                        bad_zip_cnt += 1
-                    elif itm.name.lower().endswith('.zip'):
-                        try:
-                            if not test_zipfile(itm_file):
-                                warn('zip test failed for %s' % itm_dirpath)
-                                run_report.fail(itm_dirpath, 'zip test failed')
-                                bad_zip_cnt += 1
-                                fail = True
-                        except NotImplementedError: #Temp work around until implement support
-                            warn('Unsupported file compression method, falling back to name/size check for %s' % itm_dirpath)
-                if delete_on_fail and fail:
-                    info('deleting %s' % itm_dirpath)
-                    os.remove(itm_file)
-                    del_file_cnt += 1
-                if clean_on_fail and fail:
-                    info('cleaning %s' % itm_dirpath)
-                    clean_file_cnt += 1
-                    dest_dir = os.path.join(orphan_root_dir, game.title)
-                    if not os.path.isdir(dest_dir):
-                        os.makedirs(dest_dir)
-                    move_with_increment_on_clash(itm_file, os.path.join(dest_dir,itm.name))
-                old_verify = itm.prev_verified
-                try:
-                    old_force_change = itm.force_change
-                except AttributeError:
-                    itm.force_change = False
-                    old_force_change = False
-                try:
-                    old_last_updated = itm.old_updated
-                except AttributeError:
-                    itm.old_updated = None
-                    old_last_updated = None
-                if not fail:
-                    itm.prev_verified= True
-                    if md5_proven:
-                        itm.force_change = False #Verified as correct by MD5 match (or by the BLAKE3 recorded for an MD5-verified file)
-                        itm.old_updated = itm.updated
-                    if record_b3 and getattr(itm, 'blake3', None) != record_b3:
-                        itm.blake3 = record_b3
-                        b3_recorded_cnt += 1
-                        game_changed = True
-                    if permissive_change_clear:
-                        itm.force_change = False #Flag has been set to accept matching name / size and passing the zip test as the correct file
-                        itm.old_updated = itm.updated
-                else:
-                    itm.prev_verified=False
-                if (old_verify != itm.prev_verified or old_last_updated != itm.old_updated or itm.force_change != old_force_change):
-                    game_changed = True
-            else:
-                if itm.prev_verified:
-                    itm.prev_verified=False
-                    game_changed = True
-                game_missing.append(itm_dirpath)
-                run_report.fail(itm_dirpath, 'missing')
-                missing_cnt += 1
-        if game_missing:
-            # Refactoring: a game that has not been downloaded (yet) printed one warning per file, 99 lines for 14 games. Up to
-            # MISSING_FILES_LISTED files are still named; beyond that one line per game says how many, and the names go to debug.
-            if len(game_missing) <= MISSING_FILES_LISTED:
-                for missing_path in game_missing:
-                    warn('missing file %s' % missing_path)
-            else:
-                warn('%s: %d of %d files missing' % (game.folder_name, len(game_missing), game_files))
-                for missing_path in game_missing:
-                    debug('missing file %s' % missing_path)
-        if (game_changed):
-            item_idx = item_checkdb(game.id, items)
-            if item_idx is not None:
-                items[item_idx] = game
-                save_manifest(items)
-            else:
-                warn("We are verifying an item that's not in the DB ???")
-
-    info('')
-    info('--totals------------')
-    info('known items......... %d' % item_count)
-    if not force_verify:
-        info('pre-verified items.. %d' % prev_verified_cnt)
-    run_report.count('files in the manifest', item_count)
-    run_report.count('files present', item_count - missing_cnt - del_file_cnt - clean_file_cnt)
-    info('have items.......... %d' % (item_count - missing_cnt - del_file_cnt - clean_file_cnt))
-    info('skipped items....... %d' % skip_cnt)
-    info('missing items....... %d' % (missing_cnt + del_file_cnt + clean_file_cnt))
-    if check_md5:
-        info('md5 mismatches...... %d' % bad_md5_cnt)
-    if b3_on:
-        info('blake3 matches...... %d' % b3_match_cnt)
-        info('blake3 recorded..... %d' % b3_recorded_cnt)
-        info('blake3 mismatches... %d' % bad_b3_cnt)
-    if check_filesize:
-        info('size mismatches..... %d' % bad_size_cnt)
-    if check_zips:
-        info('zipfile failures.... %d' % bad_zip_cnt)
-    if delete_on_fail:
-        info('deleted items....... %d' % del_file_cnt)
-    if clean_on_fail:
-        info('cleaned items....... %d' % clean_file_cnt)
+    _print_verify_totals(counts, options)
 
 def rmtree_force(path):
     """shutil.rmtree that also removes read-only files and folders. Windows refuses to delete a file with the read-only attribute (Git
