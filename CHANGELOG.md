@@ -40,6 +40,42 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
 
+## 0.5.112 - 10.12.2026 - cmd_update is a list of steps with names
+
+Seventh step of the code-health list: the second of the two long commands. No change of behaviour.
+
+- **Changed (script): `cmd_update` was 523 lines and is 194.** What it did is in eleven functions that are named for it. `_load_resume_state` (the resume manifest of an interrupted update and the failures that it keeps), `_take_over_the_settings_of_the_interrupted_run`,
+  `_game_from_product` and `_select_product` (the two halves of what the loop over the pages of the product list does with one product: make a game of it, and decide whether this update wants it), `_remove_games_that_left_the_shelf`, `_remove_asked_for_games_that_left_the_shelf`,
+  `_say_that_there_is_nothing_to_do`, `_update_one_game` (fetch the details of one game and bring its entry up to date, with `_fill_game_from_details` and `_fill_game_files_from_details` for what GOG sent) and `_give_games_with_the_same_title_their_own_folders`.
+  The biggest of them is 61 lines. The code was moved by a tool, not typed again; the `continue` statements of the loop over the products became `return` in `_select_product`.
+- **The seventeen settings of a run are one object.** `settings.os_list`, `settings.strict`, `settings.movies` and the rest (made in `cmd_update`; its arguments are the same), because a run that resumes an interrupted one replaces most of them, and the steps would otherwise have twenty parameters.
+  For the same reason the fourteen `save_...` lines (what was asked for, which the end of a resumed run needs to carry out the request itself) are together before the settings are replaced: each of them still takes its value before its own replacement.
+  `resumeprops` is `None` when there is no resume file; it is only read when `needresume` is true.
+- **How it was checked.** (1) The whole suite ran with a counter on every line of the old function and then of the new ones: every line of the old `cmd_update` is run as often as before (about 152,000 times in the suite), and the only differences are the new calls, returns and the line that makes
+  `settings`, and the three `continue` statements that are `return` statements now (their counts add up: 660 products = 638 + 14 + 8). (2) Every name that a new function reads is a parameter, a local or a name of the module. (3) Every argument of every new call is certainly assigned
+  when it is made (two that the check could not decide, `items_count` and `print_padding`, were checked by reading: both branches of `if needresume` assign them).
+- **Not changed:** the loop over the pages of the product list stays in `cmd_update` (about 40 lines, now that what it does with a product is in two steps), and so does the `if needresume ... else` that chooses between resuming and fetching the list.
+- **Size:** `gogrepo_delta.py` is 62 lines longer (9,062 to 9,124): signatures, docstrings and calls. The long function is gone; nothing is shorter.
+- **Tests:** 13 new in `tests/test_update_steps.py`. 32 of the 428 statements in the new functions were run by no test; most of them were what `-ids` does to a game that is in the manifest but no longer in the product list (13) and how the details of a game are put into its entry (10: a
+  serial code encoded in UTF-16, an empty cover, `-nochangelogs`, a key that the game already has). Seventeen changes of that code are caught. The whole suite passes. Neither ruff nor mypy was run on this entry in the sandbox (no network).
+
+## 0.5.111 - 10.12.2026 - cmd_verify is a list of steps with names
+
+Sixth step of the code-health list: the first of the two long commands. No change of behaviour.
+
+- **Changed (script): `cmd_verify` was 362 lines and is 83.** What it did is in nine functions that are named for it: `_files_to_verify` (the extras and installers of a game that this run looks at), `_verify_file` (one file: it calls `_check_size_and_hashes`, `_check_zips`,
+  `_dispose_of_failed_file` and `_record_verification`), `_report_missing_files`, `_save_changed_game` and `_print_verify_totals`. The biggest of them is 61 lines. The code was moved by a tool, not typed again; the `continue` statements of the loop over the files
+  became `return` in `_verify_file`, which gives back what the loop carried over: whether the entry of the game changed and the zip archives that failed.
+- **The twelve counters and the eleven settings of a run are two objects.** `counts.missing_cnt`, `counts.bad_md5_cnt` and the rest, and `options.check_md5`, `options.delete_on_fail`, `options.high_memory` and the rest (all made in `cmd_verify`; its arguments are the same), so that
+  a step has five to nine parameters and not twenty.
+- **How it was checked.** (1) The whole suite ran with a counter on every line of the old function and then of the new ones: every line of the old `cmd_verify` is run as often as before (6,272 times in the suite), and the only differences are the new calls and returns, the twelve initialisations
+  of the counters that are one line now, and the two `continue` statements that are `return` statements now. (2) Every name that a new function reads is a parameter, a local or a name of the module. (3) Every argument of every new call is certainly assigned when it is made: this found that
+  `orphan_root_dir` is only made with `-clean`, so that handing it on would have raised `UnboundLocalError` on every run without `-clean`; it is `None` before the `if` now.
+- **Size:** `gogrepo_delta.py` is 43 lines longer (9,019 to 9,062): the signatures, the docstrings and the calls cost more than the two objects save. Nothing is shorter; the long function is gone.
+- **Not changed:** the choice of the games to verify (with its early `return`, when no game matches) stays in `cmd_verify`, and so do the probes for `galaxyDownloads` and `sharedDownloads` of a game, which set `game_changed` (see 0.5.110).
+- **Tests:** 6 new in `tests/test_verify_zip.py`: the zip test of verify had no test at all (a split archive `x.zip.001`, `x.zip.002` that is good or broken, tested in memory or in a temporary file or not at all; a single zip; `-delete`; the `verified` flags in the manifest). They pass on the old
+  `cmd_verify` as well, and ten changes of the zip code are caught. The whole suite passes. Neither ruff nor mypy was run on this entry in the sandbox (no network).
+
 ## 0.5.110 - 10.12.2026 - the defaults for the attributes of old manifest entries are one call each
 
 Fifth step of the code-health list (D1 of the handover). No change of behaviour. It was started by finding out which of the places concerned were looked at by no test (14 of 29, see 0.5.108: `tests/test_old_manifest_defaults.py`), and each of the 31 changed places was then
