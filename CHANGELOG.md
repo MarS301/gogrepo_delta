@@ -40,7 +40,21 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
 
-## 0.5.112 - 10.12.2026 - cmd_update is a list of steps with names
+## 0.5.113 - 15.12.2026 - the plural "s" and the "failed to delete" handlers are written once
+
+Eighth step of the code-health list (D4 of the handover). No change of behaviour.
+
+- **Changed (script): `plural(count)` replaces `'' if n == 1 else 's'`**, which was written 22 times in 9 functions (the two trash commands, the report of a download, the lists, the summaries). Not changed: the places where the word changes in another way (`'es'` for "matches", `'y'`/`'ies'` for "retry",
+  `'connection'`/`'connections'`, and the one-or-many `where`): they are not this idiom.
+- **Changed (script): `_failed_to_delete(path, error_found, directory=False)` replaces the two-line handler** that `cmd_trash`, `cmd_trash_all`, `cmd_clear_partial_downloads` and `cmd_clear_provisional` had after `except Exception as e:` (the message `Failed to delete: <path>` or `Failed to delete directory: <path>`,
+  and the failure `could not be deleted: <the error>` that the report of the run counts and names).
+- **How it was checked.** Both are mechanical changes made from the syntax tree, so what could go wrong is a changed message. Every message that the program logs (`info`, `warn`, `error`, `debug`) during the whole suite was recorded with the old and with the new script (about 20,000 over 1,904 tests, 4,106
+  different ones once temporary folders, times and ports are masked): they are the same, except for four that two runs of the unchanged script differ in as well (a timestamp in the name of a damaged file, a progress total, and the random wait of one retry message).
+- **Tests:** 7 new in `tests/test_delete_failures.py`. The four commands had tests that a deletion failure is a failure, but none looked at the message, the path or the whole reason; now all of that is pinned for every one of the four places. The five tests of the commands pass on the old script as well; fifteen changes of the
+  two helpers and of the four places are caught. The whole suite passes. Neither ruff nor mypy was run on this entry in the sandbox (no network).
+- **Corrected:** the dates of 0.5.105 to 0.5.112. They said 10.12.2026; today is 15.12.2026.
+
+## 0.5.112 - 15.12.2026 - cmd_update is a list of steps with names
 
 Seventh step of the code-health list: the second of the two long commands. No change of behaviour.
 
@@ -59,7 +73,7 @@ Seventh step of the code-health list: the second of the two long commands. No ch
 - **Tests:** 13 new in `tests/test_update_steps.py`. 32 of the 428 statements in the new functions were run by no test; most of them were what `-ids` does to a game that is in the manifest but no longer in the product list (13) and how the details of a game are put into its entry (10: a
   serial code encoded in UTF-16, an empty cover, `-nochangelogs`, a key that the game already has). Seventeen changes of that code are caught. The whole suite passes. Neither ruff nor mypy was run on this entry in the sandbox (no network).
 
-## 0.5.111 - 10.12.2026 - cmd_verify is a list of steps with names
+## 0.5.111 - 15.12.2026 - cmd_verify is a list of steps with names
 
 Sixth step of the code-health list: the first of the two long commands. No change of behaviour.
 
@@ -76,7 +90,7 @@ Sixth step of the code-health list: the first of the two long commands. No chang
 - **Tests:** 6 new in `tests/test_verify_zip.py`: the zip test of verify had no test at all (a split archive `x.zip.001`, `x.zip.002` that is good or broken, tested in memory or in a temporary file or not at all; a single zip; `-delete`; the `verified` flags in the manifest). They pass on the old
   `cmd_verify` as well, and ten changes of the zip code are caught. The whole suite passes. Neither ruff nor mypy was run on this entry in the sandbox (no network).
 
-## 0.5.110 - 10.12.2026 - the defaults for the attributes of old manifest entries are one call each
+## 0.5.110 - 15.12.2026 - the defaults for the attributes of old manifest entries are one call each
 
 Fifth step of the code-health list (D1 of the handover). No change of behaviour. It was started by finding out which of the places concerned were looked at by no test (14 of 29, see 0.5.108: `tests/test_old_manifest_defaults.py`), and each of the 31 changed places was then
 checked by changing its default to a wrong value and running the tests that reach it: all are caught.
@@ -92,7 +106,7 @@ checked by changing its default to a wrong value and running the tests that reac
 - **Tests:** 2 more in `tests/test_old_manifest_defaults.py` (a strict update does not count a file without md5 as verified, a plain update does: downloads and extras; the extras were run by one test that did not look at the result), and the argparse message that
   `tests/test_main_option_mapping.py` printed on purpose is no longer in the output of the tests. The whole suite passes. Neither ruff nor mypy was run on this entry in the sandbox (no network).
 
-## 0.5.109 - 10.12.2026 - main() shares its repeated conversions, and a block that could never run is gone
+## 0.5.109 - 15.12.2026 - main() shares its repeated conversions, and a block that could never run is gone
 
 Fourth step of the code-health list (D2 of the handover). No change of behaviour: the 18 tests of `tests/test_main_option_mapping.py` (added in 0.5.108, before this change) say which option reaches which argument of which command, and they pass unchanged.
 
@@ -107,7 +121,7 @@ Fourth step of the code-health list (D2 of the handover). No change of behaviour
 - **Tests:** 1 more test in `tests/test_main_option_mapping.py` (the report of the run is printed at the end, also after an early end by the tag filter, and not for `login`). The helpers were changed in 10 ways to check the tests: all are caught (one was not, before this test).
   The whole suite passes. Neither ruff nor mypy was run on this entry in the sandbox (no network).
 
-## 0.5.108 - 10.12.2026 - the shared option groups of the commands are built by three helpers, and the unused Gnome inhibitor classes are gone
+## 0.5.108 - 15.12.2026 - the shared option groups of the commands are built by three helpers, and the unused Gnome inhibitor classes are gone
 
 Third step of the code-health list (D8 of the handover), and the first one that changes the shape of the code. No change of behaviour: the command line is the same.
 
@@ -124,7 +138,7 @@ Third step of the code-health list (D8 of the handover), and the first one that 
 - **Tests:** 1 new file, `tests/test_parser_groups.py` (7 tests): which commands have which groups, which options exclude each other, what they take, the tag filter text that is the same in five commands, and the refusal of two options of a group. It passes on
   0.5.107 as well (the behaviour is old), and two mutations (a group that is no longer exclusive, an `extend` that became `store`) are caught. The whole suite passes. Neither ruff nor mypy was run on this entry in the sandbox (no network).
 
-## 0.5.107 - 10.12.2026 - the E findings of ruff that change nothing are fixed, and mypy runs through
+## 0.5.107 - 15.12.2026 - the E findings of ruff that change nothing are fixed, and mypy runs through
 
 Third step of the code-health list. `ruff check` with the rules E4 and E7 reported 354 findings in all; the ones that can be followed without a change of behaviour are fixed and now checked, the others are left out of the rules on purpose (see `pyproject.toml`).
 None is a change of behaviour.
@@ -140,7 +154,7 @@ None is a change of behaviour.
   functions without annotations, so a run without errors says little; `--check-untyped-defs` is the next step and is not set.
 - **Tests:** none new, as no behaviour changes; the whole suite passes. Neither ruff nor mypy could be run for this entry in the sandbox (no network).
 
-## 0.5.106 - 10.12.2026 - the commented-out code is gone, and ruff checks for it and for unused arguments
+## 0.5.106 - 15.12.2026 - the commented-out code is gone, and ruff checks for it and for unused arguments
 
 Second step of the code-health list. `ruff check --select ERA001,ARG` reported 51 findings in `gogrepo_delta.py` (47 of commented-out code, 4 of unused function arguments), none of commented-out code in the tests. None is a change of behaviour.
 
@@ -159,7 +173,7 @@ Second step of the code-health list. `ruff check --select ERA001,ARG` reported 5
 - **Added:** `ERA001` and `ARG` in the rules of `pyproject.toml`. The tests are not checked for unused arguments (`per-file-ignores`): the fakes and mocks must have the signature of what they replace, and about 230 findings there would only be churn.
 - **Tests:** none new, as no behaviour changes (the job `lint` is the guard); two existing tests changed (the calls of `_queue_item_downloads`). The findings were not re-checked with ruff in the sandbox (no network); the whole suite passes.
 
-## 0.5.105 - 10.12.2026 - ruff finds no unused names and no undefined names any more, and the CI runs it
+## 0.5.105 - 15.12.2026 - ruff finds no unused names and no undefined names any more, and the CI runs it
 
 First step of the code-health list: `ruff check` (without a config file) reported 52 findings in the script and the tests, all of them of the F rules. None is a change of behaviour. The new job `lint` of the CI workflow keeps it that way.
 
