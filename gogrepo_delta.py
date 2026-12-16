@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.112'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.113'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -469,8 +469,8 @@ class RunReport(object):
             folder = groups.setdefault(why or '(no reason given)', {})
             folder[self._folder_of(what)] = folder.get(self._folder_of(what), 0) + 1
         for why, folders in groups.items():
-            error('      %s: %d file%s in %d game%s' % (why, sum(folders.values()), '' if sum(folders.values()) == 1 else 's',
-                                                        len(folders), '' if len(folders) == 1 else 's'))
+            error('      %s: %d file%s in %d game%s' % (why, sum(folders.values()), plural(sum(folders.values())),
+                                                        len(folders), plural(len(folders))))
             names = ['%s (%d)' % (name, count) for name, count in list(folders.items())[:self.MAX_LISTED_FAILURES]]
             for line in textwrap.wrap(', '.join(names), width=100, initial_indent='         ', subsequent_indent='         '):
                 error(line)
@@ -2084,6 +2084,11 @@ def test_zipfile(filename):
     except (badZipException,zlib.error):
         return False
     return False
+
+
+def plural(count):
+    """The 's' of a word that counts things: nothing for exactly one, 's' for no thing and for several ('0 files', '1 file', '2 files')."""
+    return '' if count == 1 else 's'
 
 
 def pretty_size(n):
@@ -3747,7 +3752,7 @@ def cmd_list(words, os_list, skipos_list, lang_list, skiplang_list, output_forma
             if hidden:
                 names = ', '.join(game.title for game in hidden[:5]) + (' and %d more' % (len(hidden) - 5) if len(hidden) > 5 else '')
                 error("%d game%s match%s '%s' (%s) but none has files for the chosen operating system / language.%s"
-                      % (len(hidden), '' if len(hidden) == 1 else 's', 'es' if len(hidden) == 1 else '', shown, names, filter_note))
+                      % (len(hidden), plural(len(hidden)), 'es' if len(hidden) == 1 else '', shown, names, filter_note))
                 run_report.fail('list %s' % shown, 'no matching game has files for this operating system / language')
             else:
                 suggestions = suggest_games(items, shown)
@@ -5223,7 +5228,7 @@ def _update_one_game(item, i, settings, gamesdb, updateSession, failure_counts, 
         warn("giving up on '%s' (id %s) for now: its details could not be fetched %d time%s in a row. It is no longer kept in the resume "
              "manifest, so it does not hold back the next update; every update that includes it still tries it once and reports the "
              "failure again, until it works." % (getattr(item, 'title', item), item.id, failure_counts[str(item.id)],
-                                                 '' if failure_counts[str(item.id)] == 1 else 's'))
+                                                 plural(failure_counts[str(item.id)])))
         processed_successfully = True           # not a success: it only leaves the list of pending games (run_report.fail has been called)
     if processed_successfully:
         resumedb.remove(item)
@@ -8247,7 +8252,7 @@ def folder_contents_lines(path, full, budget):
             return '%s (link)' % shown_name
         if os.path.isdir(full_path):
             files, size = tree_size(full_path)
-            return '%s%s (%d file%s, %s)' % (shown_name, os.sep, files, '' if files == 1 else 's', pretty_size(size))
+            return '%s%s (%d file%s, %s)' % (shown_name, os.sep, files, plural(files), pretty_size(size))
         return '%s   %s' % (shown_name, size_of(full_path))
     try:
         entries = sorted(os.listdir(path))
@@ -8281,10 +8286,16 @@ def folder_contents_lines(path, full, budget):
     if left > 0:
         if shown < TRASH_LIST_PER_FOLDER:        # stopped by the limit for the whole run, not by the one for this folder
             lines.append(LISTING_INDENT + '(%d item%s not listed: the limit of %d lines was reached; -dryrun lists everything)'
-                         % (left, '' if left == 1 else 's', TRASH_LIST_TOTAL))
+                         % (left, plural(left), TRASH_LIST_TOTAL))
         else:
-            lines.append(LISTING_INDENT + '... and %d more item%s (-dryrun lists everything)' % (left, '' if left == 1 else 's'))
+            lines.append(LISTING_INDENT + '... and %d more item%s (-dryrun lists everything)' % (left, plural(left)))
     return lines
+
+
+def _failed_to_delete(path, error_found, directory=False):
+    """A deletion that raised an exception: the error message, and the failure that the report of the run counts and names."""
+    error('Failed to delete%s: %s' % (' directory' if directory else '', path))
+    run_report.fail(path, 'could not be deleted: ' + str(error_found))
 
 
 def cmd_trash(cleandir,installers,images,folders,relaxed,dryrun):
@@ -8316,8 +8327,7 @@ def cmd_trash(cleandir,installers,images,folders,relaxed,dryrun):
                         for line in listing:
                             info(line)
                     except Exception as e:
-                        error("Failed to delete directory: " + testdir)
-                        run_report.fail(testdir, 'could not be deleted: ' + str(e))
+                        _failed_to_delete(testdir, e, directory=True)
             if os.path.isdir(testdir):
                 contents = os.listdir(testdir)
                 if images:
@@ -8383,24 +8393,24 @@ def cmd_trash(cleandir,installers,images,folders,relaxed,dryrun):
         info("'%s' is empty: nothing to trash" % ORPHAN_DIR_NAME)
         return
     verb = 'would be deleted' if dryrun else 'deleted'
-    info("trash: looked at %d folder%s in '%s'; %d duplicate file%s %s" % (looked_at, '' if looked_at == 1 else 's', ORPHAN_DIR_NAME,
-                                                                      duplicates, '' if duplicates == 1 else 's', verb))
+    info("trash: looked at %d folder%s in '%s'; %d duplicate file%s %s" % (looked_at, plural(looked_at), ORPHAN_DIR_NAME,
+                                                                      duplicates, plural(duplicates), verb))
     something_left = False
     if kept_no_partner:
-        info("   kept %d file%s: the game folder of the same name has no file of that name" % (kept_no_partner, '' if kept_no_partner == 1 else 's'))
+        info("   kept %d file%s: the game folder of the same name has no file of that name" % (kept_no_partner, plural(kept_no_partner)))
         something_left = True
     if kept_differs:
-        info("   kept %d file%s: size or content differs from the game file of the same name" % (kept_differs, '' if kept_differs == 1 else 's'))
+        info("   kept %d file%s: size or content differs from the game file of the same name" % (kept_differs, plural(kept_differs)))
         something_left = True
     if kept_folders:
         info("   kept %d folder%s without a game folder of that name (not looked into): %s%s" % (
-            len(kept_folders), '' if len(kept_folders) == 1 else 's', ', '.join(kept_folders[:5]), ', ...' if len(kept_folders) > 5 else ''))
+            len(kept_folders), plural(len(kept_folders)), ', '.join(kept_folders[:5]), ', ...' if len(kept_folders) > 5 else ''))
         something_left = True
     if subfolders:
-        info("   not looked at: %d subfolder%s inside these folders (only files directly in a folder are compared)" % (subfolders, '' if subfolders == 1 else 's'))
+        info("   not looked at: %d subfolder%s inside these folders (only files directly in a folder are compared)" % (subfolders, plural(subfolders)))
         something_left = True
     if loose_files:
-        info("   not looked at: %d loose file%s directly in '%s' (only folders are looked at)" % (len(loose_files), '' if len(loose_files) == 1 else 's', ORPHAN_DIR_NAME))
+        info("   not looked at: %d loose file%s directly in '%s' (only folders are looked at)" % (len(loose_files), plural(len(loose_files)), ORPHAN_DIR_NAME))
         something_left = True
     if something_left:
         info("   to delete everything in '%s' for good, use: clean -trash -all" % ORPHAN_DIR_NAME)
@@ -8423,19 +8433,19 @@ def cmd_trash_all(cleandir, dryrun, assume_yes):
         entries.append((name, files, size))
         total_files += files
         total_size += size
-    info("'%s' holds %d item%s: %d file%s, %s" % (ORPHAN_DIR_NAME, len(entries), '' if len(entries) == 1 else 's',
-                                               total_files, '' if total_files == 1 else 's', pretty_size(total_size)))
+    info("'%s' holds %d item%s: %d file%s, %s" % (ORPHAN_DIR_NAME, len(entries), plural(len(entries)),
+                                               total_files, plural(total_files), pretty_size(total_size)))
     listing_budget = [TRASH_LIST_TOTAL]
     listed = entries if dryrun else entries[:TRASH_ALL_LISTED_ENTRIES]          # a dry run is the place to look at everything
     for name, files, size in listed:
         entry_path = os.path.join(orphaned_root_dir, name)
         is_folder = os.path.isdir(entry_path) and not os.path.islink(entry_path)
-        info("   %s%s   %d file%s, %s" % (name, os.sep if is_folder else '', files, '' if files == 1 else 's', pretty_size(size)))
+        info("   %s%s   %d file%s, %s" % (name, os.sep if is_folder else '', files, plural(files), pretty_size(size)))
         if is_folder:
             for line in folder_contents_lines(entry_path, dryrun, listing_budget):
                 info(line)
     if len(listed) < len(entries):
-        info("   ... and %d more item%s (-dryrun lists everything)" % (len(entries) - len(listed), '' if len(entries) - len(listed) == 1 else 's'))
+        info("   ... and %d more item%s (-dryrun lists everything)" % (len(entries) - len(listed), plural(len(entries) - len(listed))))
     if dryrun:
         info("dry run: nothing was deleted")
         return
@@ -8445,7 +8455,7 @@ def cmd_trash_all(cleandir, dryrun, assume_yes):
                   "Run it from a terminal, or add -yes if the deletion is meant to run unattended." % ORPHAN_DIR_NAME)
             run_report.fail(orphaned_root_dir, 'not deleted: no terminal to ask for confirmation (add -yes for unattended runs)')
             return
-        if not ask_yes_no("Delete all %d item%s (%s) from '%s' for good?" % (len(entries), '' if len(entries) == 1 else 's',
+        if not ask_yes_no("Delete all %d item%s (%s) from '%s' for good?" % (len(entries), plural(len(entries)),
                                                                            pretty_size(total_size), ORPHAN_DIR_NAME)):
             info("cancelled: nothing was deleted")
             return
@@ -8473,8 +8483,7 @@ def cmd_trash_all(cleandir, dryrun, assume_yes):
                 run_report.count('orphaned files deleted', 1, size)
             info("Deleting " + path)
         except Exception as e:
-            error("Failed to delete: " + path)
-            run_report.fail(path, 'could not be deleted: ' + str(e))
+            _failed_to_delete(path, e)
 
 
 def cmd_clear_partial_downloads(cleandir,dryrun):
@@ -8497,16 +8506,15 @@ def cmd_clear_partial_downloads(cleandir,dryrun):
             deleted += 1
             info("Deleting " + testdir)
         except Exception as e:
-            error("Failed to delete directory: " + testdir)
-            run_report.fail(testdir, 'could not be deleted: ' + str(e))
+            _failed_to_delete(testdir, e, directory=True)
     if folders:
-        info("partials: %d unfinished download folder%s %s" % (deleted, '' if deleted == 1 else 's', 'would be deleted' if dryrun else 'deleted'))
+        info("partials: %d unfinished download folder%s %s" % (deleted, plural(deleted), 'would be deleted' if dryrun else 'deleted'))
     else:
         info("partials: no unfinished downloads. '%s' has no game folders (an unfinished download is a folder %s with the file in it)"
              % (DOWNLOADING_DIR_NAME, os.path.join(DOWNLOADING_DIR_NAME, '<game>')))
     if loose_files:
         info("   not touched: %d loose file%s directly in '%s' (only game folders count as unfinished downloads)"
-             % (len(loose_files), '' if len(loose_files) == 1 else 's', DOWNLOADING_DIR_NAME))
+             % (len(loose_files), plural(len(loose_files)), DOWNLOADING_DIR_NAME))
 
 
 def cmd_clear_provisional(cleandir,dryrun):
@@ -8533,10 +8541,9 @@ def cmd_clear_provisional(cleandir,dryrun):
             deleted += 1
             info("Deleting " + path)
         except Exception as e:
-            error("Failed to delete: " + path)
-            run_report.fail(path, 'could not be deleted: ' + str(e))
+            _failed_to_delete(path, e)
     if names:
-        info("provisional: %d item%s %s" % (deleted, '' if deleted == 1 else 's', 'would be deleted' if dryrun else 'deleted'))
+        info("provisional: %d item%s %s" % (deleted, plural(deleted), 'would be deleted' if dryrun else 'deleted'))
     else:
         info("provisional: nothing is waiting in '%s'" % os.path.join(DOWNLOADING_DIR_NAME, PROVISIONAL_DIR_NAME))
 
