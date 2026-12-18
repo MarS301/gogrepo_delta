@@ -8,7 +8,7 @@ if False:
 #END#
 __appname__ = 'gogrepo_delta.py'
 __author__ = 'eddie3,kalanyr,MarS301,claude.ai,chatgpt'
-__version__ = '0.5.113'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
+__version__ = '0.5.114'   # 0.5.N: N is the number of the newest entry in CHANGELOG.md (raise it with every new entry)
 __url__ = 'https://github.com/MarS301/gogrepo_delta'   # based on gogrepoc by kalanyr, which is based on gogrepo by eddie3
 
 # =============================================================================================
@@ -819,6 +819,20 @@ def filter_languages(entries, valid_langs, fallback_lang=None):
     covered = set(entry.os_type for entry in entries if any(lang in valid_langs for lang in languages_of(entry)))
     return [entry for entry in entries
             if entry.os_type == MOVIE_OS_TYPE or any(lang in valid_langs for lang in languages_of(entry)) or (fallback_lang in languages_of(entry) and entry.os_type not in covered)]
+
+def filter_installers(downloads, galaxyDownloads, sharedDownloads, os_list, lang_list, lang_fallback=None):
+    """The standalone, the Galaxy and the shared installers of a game cut down to the operating systems of os_list and the languages of lang_list
+    (with lang_fallback, see filter_languages). Returns the three lists, in that order."""
+    downloads = [game_item for game_item in downloads if os_selected(game_item, os_list)]
+    galaxyDownloads = [game_item for game_item in galaxyDownloads if os_selected(game_item, os_list)]
+    sharedDownloads = [game_item for game_item in sharedDownloads if os_selected(game_item, os_list)]
+    valid_langs = []                                         # the languages as GOG names them in the details of a game
+    for lang in lang_list:
+        valid_langs.append(LANG_TABLE[lang])
+    fallback_name = LANG_TABLE[lang_fallback] if lang_fallback else None
+    return (filter_languages(downloads, valid_langs, fallback_name), filter_languages(galaxyDownloads, valid_langs, fallback_name),
+            filter_languages(sharedDownloads, valid_langs, fallback_name))
+
 
 def apply_os_lang_defaults(args, keep_everything=False):
     """Fill in args.os and args.lang for the commands that filter by operating system and language.
@@ -6310,26 +6324,7 @@ def _item_download_lists(item, skipextras, skipstandalone, skipgalaxy, skipshare
         filtered_sharedDownloads = []
 
 
-    downloadsOS = [game_item for game_item in filtered_downloads if os_selected(game_item, os_list)]
-    filtered_downloads= downloadsOS
-
-    downloadsOS = [game_item for game_item in filtered_galaxyDownloads if os_selected(game_item, os_list)]
-    filtered_galaxyDownloads = downloadsOS
-
-    downloadsOS = [game_item for game_item in  filtered_sharedDownloads if os_selected(game_item, os_list)]
-    filtered_sharedDownloads = downloadsOS
-
-
-    # hold list of valid languages languages as known by gogapi json stuff
-    valid_langs = []
-    for lang in lang_list:
-        valid_langs.append(LANG_TABLE[lang])
-
-
-    fallback_name = LANG_TABLE[lang_fallback] if lang_fallback else None
-    filtered_downloads = filter_languages(filtered_downloads, valid_langs, fallback_name)
-    filtered_galaxyDownloads = filter_languages(filtered_galaxyDownloads, valid_langs, fallback_name)
-    filtered_sharedDownloads = filter_languages(filtered_sharedDownloads, valid_langs, fallback_name)
+    filtered_downloads, filtered_galaxyDownloads, filtered_sharedDownloads = filter_installers(filtered_downloads, filtered_galaxyDownloads, filtered_sharedDownloads, os_list, lang_list, lang_fallback)
     return filtered_downloads, filtered_galaxyDownloads, filtered_sharedDownloads, filtered_extras
 
 
@@ -7725,24 +7720,7 @@ def cmd_backup(src_dir, dest_dir,skipextras,os_list,lang_list,ids,skipids,skipga
             continue
 
 
-        downloadsOS = [game_item for game_item in game.downloads if os_selected(game_item, os_list)]
-        game.downloads = downloadsOS
-
-        downloadsOS = [game_item for game_item in game.galaxyDownloads if os_selected(game_item, os_list)]
-        game.galaxyDownloads = downloadsOS
-
-        downloadsOS = [game_item for game_item in game.sharedDownloads if os_selected(game_item, os_list)]
-        game.sharedDownloads = downloadsOS
-
-
-        valid_langs = []
-        for lang in lang_list:
-            valid_langs.append(LANG_TABLE[lang])
-
-        fallback_name = LANG_TABLE[lang_fallback] if lang_fallback else None
-        game.downloads = filter_languages(game.downloads, valid_langs, fallback_name)
-        game.galaxyDownloads = filter_languages(game.galaxyDownloads, valid_langs, fallback_name)
-        game.sharedDownloads = filter_languages(game.sharedDownloads, valid_langs, fallback_name)
+        game.downloads, game.galaxyDownloads, game.sharedDownloads = filter_installers(game.downloads, game.galaxyDownloads, game.sharedDownloads, os_list, lang_list, lang_fallback)
 
 
         for itm in game.downloads + game.galaxyDownloads + game.sharedDownloads + game.extras:
@@ -7806,24 +7784,7 @@ def _files_to_verify(game, skipextras, skipstandalone, skipgalaxy, skipshared, o
         verify_sharedDownloads = game.sharedDownloads
 
 
-    downloadsOS = [game_item for game_item in verify_downloads if os_selected(game_item, os_list)]
-    verify_downloads = downloadsOS
-
-    downloadsOS = [game_item for game_item in verify_galaxyDownloads if os_selected(game_item, os_list)]
-    verify_galaxyDownloads = downloadsOS
-
-    downloadsOS = [game_item for game_item in verify_sharedDownloads if os_selected(game_item, os_list)]
-    verify_sharedDownloads = downloadsOS
-
-
-    valid_langs = []
-    for lang in lang_list:
-        valid_langs.append(LANG_TABLE[lang])
-
-    fallback_name = LANG_TABLE[lang_fallback] if lang_fallback else None
-    verify_downloads = filter_languages(verify_downloads, valid_langs, fallback_name)
-    verify_galaxyDownloads = filter_languages(verify_galaxyDownloads, valid_langs, fallback_name)
-    verify_sharedDownloads = filter_languages(verify_sharedDownloads, valid_langs, fallback_name)
+    verify_downloads, verify_galaxyDownloads, verify_sharedDownloads = filter_installers(verify_downloads, verify_galaxyDownloads, verify_sharedDownloads, os_list, lang_list, lang_fallback)
     return verify_downloads, verify_galaxyDownloads, verify_sharedDownloads, verify_extras
 
 
