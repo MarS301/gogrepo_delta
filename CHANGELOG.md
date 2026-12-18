@@ -40,6 +40,18 @@ code that were changed for an entry may carry a "Refactoring" comment or docstri
 - A save that is killed hard (power loss, task kill) between creating and renaming its temporary file leaves a randomly named `*.tmp` file behind;
   nothing removes it later (entry 30). They are ignored by `.gitignore`.
 
+## 0.5.114 - 15.12.2026 - the cut of the three installer lists is written once
+
+Ninth step of the code-health list (D3 of the handover). No change of behaviour.
+
+- **Changed (script): `filter_installers(downloads, galaxyDownloads, sharedDownloads, os_list, lang_list, lang_fallback=None)`** replaces a block that `_item_download_lists` (what download fetches), `cmd_backup` and `_files_to_verify` (what verify looks at) had each: 20, 18 and 18 lines that cut the
+  standalone, the Galaxy and the shared installers to the operating systems asked for (`os_selected`), looked up the languages asked for in `LANG_TABLE` and cut again with `filter_languages` and the fallback language. The steps are in the same order as before and give back the three lists in the same order.
+  `cmd_import` does not use it: it decides per file with a set of languages.
+- **Size:** `gogrepo_delta.py` is 39 lines and 1,078 bytes smaller.
+- **Tests:** 5 new in `tests/test_installer_filter.py`. The tests of the language fallback used games without Galaxy and shared installers, so these two lists were never looked at for backup and verify. A game with all three lists in three systems and two languages is now cut six ways at all three
+  places (for backup: the files that are copied), with and without the fallback language, and with each skip flag. They pass on the script before this change; seventeen changes of the helper and of the three calls are tried and sixteen are caught. The seventeenth, swapping the Galaxy and the shared list in
+  the call of `cmd_backup`, cannot be seen: backup only uses the three lists added together. The whole suite passes. Neither ruff nor mypy was run on this entry in the sandbox (no network).
+
 ## 0.5.113 - 15.12.2026 - the plural "s" and the "failed to delete" handlers are written once
 
 Eighth step of the code-health list (D4 of the handover). No change of behaviour.
